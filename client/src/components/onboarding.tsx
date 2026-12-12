@@ -4,7 +4,7 @@ import { Button } from "@/components/ui/button";
 import { MapPin, Baby } from "lucide-react";
 import type { UserProfile } from "@shared/schema";
 
-const CITIES = [
+export const CITIES = [
   { name: "Belfast", lat: 54.5973, lng: -5.9301, currency: "GBP" },
   { name: "Dublin", lat: 53.3498, lng: -6.2603, currency: "EUR" },
   { name: "Derry", lat: 54.9966, lng: -7.3086, currency: "GBP" },
@@ -15,151 +15,123 @@ const CITIES = [
   { name: "London", lat: 51.5074, lng: -0.1278, currency: "GBP" },
 ];
 
-const AGE_BANDS = [
+export const AGE_BANDS = [
   { id: "baby", label: "Baby", range: "0–12 months", emoji: "👶" },
   { id: "toddler", label: "Toddler", range: "1–3 years", emoji: "🧒" },
   { id: "preschooler", label: "Pre-schooler", range: "3–5 years", emoji: "🎒" },
 ];
+
+// Local fallback flag so the screen can never re-appear in this browser even if the
+// server is briefly unreachable. Holds no personal data.
+const FLAG = "tiny-outings.onboarded";
+export function localOnboarded(): boolean {
+  try { return window.localStorage.getItem(FLAG) === "1"; } catch { return false; }
+}
+function setLocalOnboarded() { try { window.localStorage.setItem(FLAG, "1"); } catch {} }
 
 interface OnboardingProps {
   profile: UserProfile;
   onComplete: () => void;
 }
 
+/** Single, skippable first-open screen: location + age bands (multi-select). */
 export function Onboarding({ profile, onComplete }: OnboardingProps) {
-  const [step, setStep] = useState<"age" | "location">("age");
-  const [selectedAge, setSelectedAge] = useState<string | null>(null);
-  const [selectedCity, setSelectedCity] = useState<typeof CITIES[0] | null>(null);
+  const [bands, setBands] = useState<string[]>([]);
+  const [city, setCity] = useState<typeof CITIES[0] | null>(null);
   const [saving, setSaving] = useState(false);
 
-  const handleComplete = async () => {
+  const toggle = (id: string) => setBands(p => (p.includes(id) ? p.filter(b => b !== id) : [...p, id]));
+
+  const finish = async (save: boolean) => {
+    if (saving) return;
     setSaving(true);
-    const updates: Partial<UserProfile> = {};
-    if (selectedCity) {
-      updates.locationCity = selectedCity.name;
-      updates.locationLat = selectedCity.lat;
-      updates.locationLng = selectedCity.lng;
-      updates.preferredCurrency = selectedCity.currency as "GBP" | "EUR";
+    const updates: Partial<UserProfile> = { onboardingDone: true };
+    if (save) {
+      if (city) Object.assign(updates, { locationCity: city.name, locationLat: city.lat, locationLng: city.lng, preferredCurrency: city.currency });
+      if (bands.length) updates.ageBands = bands;
     }
-    await apiRequest("PUT", "/api/profile", updates);
+    // Close immediately and optimistically, so skipping can never hang or loop.
+    setLocalOnboarded();
+    queryClient.setQueryData(["/api/profile"], { ...profile, ...updates });
+    onComplete();
+    try {
+      await apiRequest("PUT", "/api/profile", updates);
+    } catch { /* local flag already prevents a repeat; Settings can be used later */ }
     queryClient.invalidateQueries({ queryKey: ["/api/profile"] });
     queryClient.invalidateQueries({ queryKey: ["/api/events"] });
     queryClient.invalidateQueries({ queryKey: ["/api/featured"] });
-    setSaving(false);
-    // Mark onboarding done in localStorage — exception: we store only a simple flag here, not app data
-    try { (window as any).__tinyOnboardingDone = true; } catch {}
-    onComplete();
+    queryClient.invalidateQueries({ queryKey: ["/api/places"] });
   };
 
   return (
-    <div className="fixed inset-0 z-[100] bg-background flex flex-col items-center justify-center px-6 py-8">
-      {/* Logo and welcome */}
-      <div className="flex flex-col items-center gap-2 mb-8">
-        <div className="w-14 h-14 rounded-2xl bg-primary/10 flex items-center justify-center mb-1">
-          <span className="text-3xl">👟</span>
-        </div>
-        <h1 className="font-extrabold text-xl text-center">Welcome to Tiny Outings</h1>
-        <p className="text-sm text-muted-foreground text-center max-w-[280px]">
-          Calm days out for you and your little one. Let's set things up in two quick steps.
-        </p>
-      </div>
-
-      {/* Step indicators */}
-      <div className="flex gap-2 mb-7">
-        <div className={`h-1.5 w-8 rounded-full transition-colors ${step === "age" ? "bg-primary" : "bg-primary/30"}`} />
-        <div className={`h-1.5 w-8 rounded-full transition-colors ${step === "location" ? "bg-primary" : "bg-border"}`} />
-      </div>
-
-      {step === "age" && (
-        <div className="flex flex-col items-center gap-5 w-full max-w-xs">
-          <div className="flex flex-col items-center gap-1 text-center">
-            <Baby className="w-5 h-5 text-primary mb-1" />
-            <h2 className="font-bold text-base">How old is your little one?</h2>
-            <p className="text-xs text-muted-foreground">We'll show the most relevant events</p>
+    <div className="fixed inset-0 z-[100] bg-background overflow-y-auto" data-testid="onboarding">
+      <div className="min-h-full flex flex-col items-center justify-center px-6 py-8 gap-5">
+        <div className="flex flex-col items-center gap-2">
+          <div className="w-14 h-14 rounded-2xl bg-primary/10 flex items-center justify-center mb-1">
+            <span className="text-3xl">👟</span>
           </div>
-          <div className="flex flex-col gap-2.5 w-full">
-            {AGE_BANDS.map(band => (
+          <h1 className="font-extrabold text-xl text-center">Welcome to Tiny Outings</h1>
+          <p className="text-sm text-muted-foreground text-center max-w-[280px]">
+            Calm days out for you and your little one. Two quick choices, or skip and set them up later.
+          </p>
+        </div>
+
+        <div className="flex flex-col gap-2.5 w-full max-w-xs">
+          <div className="flex items-center gap-2">
+            <Baby className="w-4 h-4 text-primary" />
+            <h2 className="font-bold text-sm">Ages you're planning for</h2>
+            <span className="text-[11px] text-muted-foreground ml-auto">Pick any</span>
+          </div>
+          {AGE_BANDS.map(band => {
+            const on = bands.includes(band.id);
+            return (
               <button
                 key={band.id}
-                onClick={() => setSelectedAge(band.id)}
-                className={`flex items-center gap-4 px-4 py-3.5 rounded-2xl border-2 transition-all text-left w-full ${
-                  selectedAge === band.id
-                    ? "border-primary bg-primary/5"
-                    : "border-border bg-card hover:border-primary/30"
-                }`}
+                onClick={() => toggle(band.id)}
+                aria-pressed={on}
+                className={`flex items-center gap-3 px-4 py-3 rounded-2xl border-2 transition-all text-left w-full ${on ? "border-primary bg-primary/5" : "border-border bg-card hover:border-primary/30"}`}
                 data-testid={`onboarding-age-${band.id}`}
               >
-                <span className="text-2xl">{band.emoji}</span>
+                <span className="text-xl">{band.emoji}</span>
                 <div>
                   <p className="font-bold text-sm">{band.label}</p>
                   <p className="text-xs text-muted-foreground">{band.range}</p>
                 </div>
-                {selectedAge === band.id && (
-                  <div className="ml-auto w-5 h-5 rounded-full bg-primary flex items-center justify-center flex-shrink-0">
-                    <svg width="10" height="8" viewBox="0 0 10 8" fill="none">
-                      <path d="M1 4l3 3 5-6" stroke="white" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
-                    </svg>
-                  </div>
-                )}
+                {on && <span className="ml-auto text-primary text-sm font-bold" aria-hidden>✓</span>}
+              </button>
+            );
+          })}
+        </div>
+
+        <div className="flex flex-col gap-2.5 w-full max-w-xs">
+          <div className="flex items-center gap-2">
+            <MapPin className="w-4 h-4 text-primary" />
+            <h2 className="font-bold text-sm">Where are you based?</h2>
+          </div>
+          <div className="grid grid-cols-2 gap-2">
+            {CITIES.map(c => (
+              <button
+                key={c.name}
+                onClick={() => setCity(c)}
+                aria-pressed={city?.name === c.name}
+                className={`px-3 py-2.5 rounded-2xl border-2 text-sm font-semibold transition-all ${city?.name === c.name ? "border-primary bg-primary/5 text-foreground" : "border-border bg-card text-muted-foreground hover:border-primary/30"}`}
+                data-testid={`onboarding-city-${c.name.toLowerCase()}`}
+              >
+                {c.name}
               </button>
             ))}
           </div>
-          <Button
-            className="w-full mt-1"
-            disabled={!selectedAge}
-            onClick={() => setStep("location")}
-            data-testid="onboarding-next"
-          >
-            Next
+        </div>
+
+        <div className="flex flex-col items-center gap-3 w-full max-w-xs">
+          <Button className="w-full" disabled={saving} onClick={() => finish(true)} data-testid="onboarding-done">
+            Continue
           </Button>
-          <button
-            onClick={() => setStep("location")}
-            className="text-xs text-muted-foreground underline underline-offset-2"
-          >
+          <button onClick={() => finish(false)} className="text-sm text-muted-foreground underline underline-offset-2 min-h-[44px]" data-testid="onboarding-skip">
             Skip for now
           </button>
         </div>
-      )}
-
-      {step === "location" && (
-        <div className="flex flex-col items-center gap-5 w-full max-w-xs">
-          <div className="flex flex-col items-center gap-1 text-center">
-            <MapPin className="w-5 h-5 text-primary mb-1" />
-            <h2 className="font-bold text-base">Where are you based?</h2>
-            <p className="text-xs text-muted-foreground">Shows events and places near you</p>
-          </div>
-          <div className="grid grid-cols-2 gap-2 w-full">
-            {CITIES.map(city => (
-              <button
-                key={city.name}
-                onClick={() => setSelectedCity(city)}
-                className={`px-3 py-3 rounded-2xl border-2 text-sm font-semibold transition-all ${
-                  selectedCity?.name === city.name
-                    ? "border-primary bg-primary/5 text-foreground"
-                    : "border-border bg-card text-muted-foreground hover:border-primary/30"
-                }`}
-                data-testid={`onboarding-city-${city.name.toLowerCase()}`}
-              >
-                {city.name}
-              </button>
-            ))}
-          </div>
-          <Button
-            className="w-full mt-1"
-            disabled={saving}
-            onClick={handleComplete}
-            data-testid="onboarding-done"
-          >
-            {saving ? "Setting up…" : "Let's go →"}
-          </Button>
-          <button
-            onClick={handleComplete}
-            className="text-xs text-muted-foreground underline underline-offset-2"
-          >
-            Skip and use Belfast
-          </button>
-        </div>
-      )}
+      </div>
     </div>
   );
 }

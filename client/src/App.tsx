@@ -7,7 +7,7 @@ import { Toaster } from "@/components/ui/toaster";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { ThemeProvider } from "@/components/theme-provider";
 import { Layout } from "@/components/layout";
-import { Onboarding } from "@/components/onboarding";
+import { Onboarding, localOnboarded } from "@/components/onboarding";
 import HomePage from "@/pages/home";
 import ExplorePage from "@/pages/explore";
 import FavouritesPage from "@/pages/favourites";
@@ -16,20 +16,16 @@ import NotFound from "@/pages/not-found";
 import type { UserProfile } from "@shared/schema";
 
 function AppRouter() {
-  // Show onboarding if profile has no city set yet (fresh install) or flag not set
-  const { data: profile, isLoading } = useQuery<UserProfile>({ queryKey: ["/api/profile"] });
-  const [onboardingDone, setOnboardingDone] = useState<boolean>(
-    () => !!(window as any).__tinyOnboardingDone
-  );
-
-  // Show onboarding only when profile has no DOB set (user hasn't personalised yet)
-  // Once they set a DOB via onboarding or profile page, this won't show again
-  const shouldShowOnboarding = !isLoading && profile && !onboardingDone && !profile.childDob;
+  // First-open screen shows once per visitor: until they save or skip, which is stored
+  // server-side (per anonymous visitor) with a local fallback so it never loops.
+  const { data: profile, isLoading, isError } = useQuery<UserProfile>({ queryKey: ["/api/profile"] });
+  const [dismissed, setDismissed] = useState(false);
+  const shouldShowOnboarding = !isLoading && !isError && !!profile && !profile.onboardingDone && !dismissed && !localOnboarded();
 
   return (
     <Layout>
       {shouldShowOnboarding && profile && (
-        <Onboarding profile={profile} onComplete={() => setOnboardingDone(true)} />
+        <Onboarding profile={profile} onComplete={() => setDismissed(true)} />
       )}
       <Switch>
         <Route path="/" component={HomePage} />

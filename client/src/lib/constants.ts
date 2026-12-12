@@ -77,119 +77,51 @@ export function formatCost(cost: number, currency: string, isFree: boolean): str
   return `${symbol}${cost.toFixed(cost % 1 === 0 ? 0 : 2)}`;
 }
 
-/** Get the next occurrence date string (YYYY-MM-DD) for a recurring event.
- * If the event isn't recurring or pattern can't be parsed, returns the original date. */
-export function getNextOccurrenceDate(event: { date: string; recurring: boolean; recurrencePattern?: string | null }): string {
-  if (!event.recurring || !event.recurrencePattern) return event.date;
-  const now = new Date();
-  const todayStr = now.toISOString().split("T")[0];
-  // If the stored date is today or in the future, use it directly
-  if (event.date >= todayStr) return event.date;
+// ── Dates ──────────────────────────────────────────────────────────────────
+// All date logic lives in @shared/schedule (UK/Ireland civil time) and is computed
+// on the server; the client only formats what it is given.
+import { friendlyDate, formatDateUK, addDays, londonNow, type ScheduleInfo } from "@shared/schedule";
 
-  const pattern = event.recurrencePattern.toLowerCase();
-  const dayMap: Record<string, number> = {
-    sunday: 0, monday: 1, tuesday: 2, wednesday: 3,
-    thursday: 4, friday: 5, saturday: 6,
-  };
+export const formatFriendlyDate = (d: string) => friendlyDate(d);
+export const formatGroupDate = (d: string) => {
+  const t = londonNow().date;
+  if (d === t) return "Today";
+  if (d === addDays(t, 1)) return "Tomorrow";
+  return formatDateUK(d, "long");
+};
 
-  // Find the target day from the pattern
-  let targetDay = -1;
-  for (const [name, num] of Object.entries(dayMap)) {
-    if (pattern.includes(name)) { targetDay = num; break; }
+/** Short line for cards/detail: the date, or an honest "check with organiser". */
+export function scheduleSummary(s: ScheduleInfo): { primary: string; secondary: string | null; warn: boolean } {
+  if (s.state === "dated" && s.nextDate) {
+    return {
+      primary: formatFriendlyDate(s.nextDate),
+      secondary: s.status === "confirmed" ? "Confirmed" : s.label.startsWith("Usually") ? s.label + " · not confirmed" : "Date not confirmed",
+      warn: s.status !== "confirmed",
+    };
   }
-  // Fallback: derive from the original event date
-  if (targetDay === -1) {
-    targetDay = new Date(event.date + "T00:00:00").getDay();
-  }
-
-  // Calculate next occurrence (today or future)
-  const currentDay = now.getDay();
-  let daysUntil = (targetDay - currentDay + 7) % 7;
-  // If it's today's day, include today
-  const nextDate = new Date(now);
-  nextDate.setDate(nextDate.getDate() + daysUntil);
-  return nextDate.toISOString().split("T")[0];
+  if (s.state === "paused") return { primary: "On a break", secondary: s.note, warn: true };
+  if (s.state === "ended") return { primary: "Finished", secondary: null, warn: false };
+  return { primary: "Dates not listed", secondary: "Check with the organiser", warn: true };
 }
 
-/** Friendly date formatting: Today, Tomorrow, day name, or "Mon 25 Mar" */
-export function formatFriendlyDate(dateStr: string): string {
-  const now = new Date();
-  const todayStr = now.toISOString().split("T")[0];
-  const tomorrowStr = new Date(now.getTime() + 86400000).toISOString().split("T")[0];
-
-  if (dateStr === todayStr) return "Today";
-  if (dateStr === tomorrowStr) return "Tomorrow";
-
-  const date = new Date(dateStr + "T00:00:00");
-  const diff = (date.getTime() - now.getTime()) / 86400000;
-
-  // Within the next 6 days, show day name
-  if (diff > 0 && diff < 7) {
-    return date.toLocaleDateString("en-GB", { weekday: "long" });
-  }
-
-  return date.toLocaleDateString("en-GB", { weekday: "short", day: "numeric", month: "short" });
-}
-
-/** Group date header: "Today", "Tomorrow", "Wednesday 26 March", etc. */
-export function formatGroupDate(dateStr: string): string {
-  const now = new Date();
-  const todayStr = now.toISOString().split("T")[0];
-  const tomorrowStr = new Date(now.getTime() + 86400000).toISOString().split("T")[0];
-
-  if (dateStr === todayStr) return "Today";
-  if (dateStr === tomorrowStr) return "Tomorrow";
-
-  const date = new Date(dateStr + "T00:00:00");
-  return date.toLocaleDateString("en-GB", { weekday: "long", day: "numeric", month: "long" });
-}
-
-/** Check if event is happening now */
-export function isHappeningNow(dateStr: string, startTime: string, endTime: string | null): boolean {
-  const now = new Date();
-  const todayStr = now.toISOString().split("T")[0];
-  if (dateStr !== todayStr) return false;
-  const currentMinutes = now.getHours() * 60 + now.getMinutes();
-  const [sh, sm] = startTime.split(":").map(Number);
-  const startMinutes = sh * 60 + sm;
-  if (!endTime) return currentMinutes >= startMinutes && currentMinutes <= startMinutes + 120;
-  const [eh, em] = endTime.split(":").map(Number);
-  const endMinutes = eh * 60 + em;
-  return currentMinutes >= startMinutes && currentMinutes <= endMinutes;
-}
-
-/** Check if event is starting within 60 minutes */
-export function isStartingSoon(dateStr: string, startTime: string): boolean {
-  const now = new Date();
-  const todayStr = now.toISOString().split("T")[0];
-  if (dateStr !== todayStr) return false;
-  const currentMinutes = now.getHours() * 60 + now.getMinutes();
-  const [sh, sm] = startTime.split(":").map(Number);
-  const startMinutes = sh * 60 + sm;
-  const diff = startMinutes - currentMinutes;
-  return diff > 0 && diff <= 60;
-}
-
-/** Generate an .ics calendar file string for an event */
-export function generateICS(event: { title: string; description: string; date: string; startTime: string; endTime?: string | null; venueName: string; address: string }): string {
-  const dtStart = event.date.replace(/-/g, "") + "T" + event.startTime.replace(":", "") + "00";
-  const dtEnd = event.endTime
-    ? event.date.replace(/-/g, "") + "T" + event.endTime.replace(":", "") + "00"
-    : event.date.replace(/-/g, "") + "T" + String(Number(event.startTime.split(":")[0]) + 1).padStart(2, "0") + event.startTime.split(":")[1] + "00";
-  const uid = `tiny-outings-${event.date}-${event.startTime}-${Math.random().toString(36).slice(2, 8)}@tinyoutings.app`;
+/** Generate an .ics file for ONE real upcoming date (never a guessed one). */
+export function generateICS(event: { id: number; title: string; description: string; startTime: string; endTime?: string | null; venueName: string; address: string }, date: string, unconfirmed: boolean): string {
+  const esc = (t: string) => t.replace(/\\/g, "\\\\").replace(/\n/g, "\\n").replace(/[,;]/g, m => "\\" + m);
+  const hm = (t: string) => t.replace(":", "").padEnd(4, "0") + "00";
+  const startMin = Number(event.startTime.slice(0, 2)) * 60 + Number(event.startTime.slice(3, 5));
+  const endStr = event.endTime ?? `${String(Math.floor((startMin + 60) / 60) % 24).padStart(2, "0")}:${String((startMin + 60) % 60).padStart(2, "0")}`;
+  const day = date.replace(/-/g, "");
+  const note = unconfirmed ? " Date not confirmed with the organiser. Please check before you go." : "";
   return [
-    "BEGIN:VCALENDAR",
-    "VERSION:2.0",
-    "PRODID:-//Tiny Outings//EN",
-    "BEGIN:VEVENT",
-    `DTSTART:${dtStart}`,
-    `DTEND:${dtEnd}`,
-    `SUMMARY:${event.title}`,
-    `DESCRIPTION:${event.description.slice(0, 200).replace(/[\n,;]/g, " ")}`,
-    `LOCATION:${event.venueName}\\, ${event.address}`,
-    `UID:${uid}`,
-    "END:VEVENT",
-    "END:VCALENDAR",
+    "BEGIN:VCALENDAR", "VERSION:2.0", "PRODID:-//Tiny Outings//EN", "BEGIN:VEVENT",
+    `UID:tiny-outings-${event.id}-${day}@tinyoutings.app`,
+    `DTSTAMP:${new Date().toISOString().replace(/[-:]/g, "").slice(0, 15)}Z`,
+    `DTSTART;TZID=Europe/London:${day}T${hm(event.startTime)}`,
+    `DTEND;TZID=Europe/London:${day}T${hm(endStr)}`,
+    `SUMMARY:${esc(event.title)}`,
+    `DESCRIPTION:${esc(event.description.slice(0, 160) + note)}`,
+    `LOCATION:${esc(`${event.venueName}, ${event.address}`)}`,
+    "END:VEVENT", "END:VCALENDAR",
   ].join("\r\n");
 }
 
@@ -234,65 +166,4 @@ export function getHelperSentence(event: { category: string; isFree: boolean; ch
   if (event.recurring) return "Runs regularly — a great one to get into.";
   if (event.isFree) return "Free to attend. No booking needed.";
   return "";
-}
-
-/** Get next upcoming dates for a recurring event pattern */
-export function getNextRecurringDates(pattern: string, count: number = 3): string[] {
-  const now = new Date();
-  const dates: string[] = [];
-  const dayMap: Record<string, number> = {
-    sunday: 0, monday: 1, tuesday: 2, wednesday: 3,
-    thursday: 4, friday: 5, saturday: 6,
-  };
-  const patternLower = pattern.toLowerCase();
-
-  // Try to find day name in pattern
-  for (const [dayName, dayNum] of Object.entries(dayMap)) {
-    if (patternLower.includes(dayName)) {
-      let nextDate = new Date(now);
-      const currentDay = nextDate.getDay();
-      let daysUntil = (dayNum - currentDay + 7) % 7;
-      if (daysUntil === 0) daysUntil = 0; // include today
-      nextDate.setDate(nextDate.getDate() + daysUntil);
-      for (let i = 0; i < count; i++) {
-        dates.push(nextDate.toLocaleDateString("en-GB", { weekday: "short", day: "numeric", month: "short" }));
-        nextDate = new Date(nextDate.getTime() + 7 * 86400000);
-      }
-      return dates;
-    }
-  }
-
-  // Weekly pattern — just show next 3 weeks from today's day
-  if (patternLower.includes("weekly") || patternLower.includes("every week")) {
-    let nextDate = new Date(now);
-    for (let i = 0; i < count; i++) {
-      dates.push(nextDate.toLocaleDateString("en-GB", { weekday: "short", day: "numeric", month: "short" }));
-      nextDate = new Date(nextDate.getTime() + 7 * 86400000);
-    }
-    return dates;
-  }
-
-  return dates;
-}
-
-// ── Term-time / summer helpers ─────────────────────────────────────────────
-
-/** Returns true if the event's recurrence pattern indicates it is term-time only */
-export function isTermTimeEvent(recurrencePattern: string | null | undefined): boolean {
-  if (!recurrencePattern) return false;
-  return recurrencePattern.toLowerCase().includes("term time") ||
-         recurrencePattern.toLowerCase().includes("term-time");
-}
-
-/** Returns true if the current date falls within NI/Irish school summer holidays
- *  (roughly late June – late August). Used to show a warning on term-time events. */
-export function isDuringSummerHolidays(): boolean {
-  const now = new Date();
-  const month = now.getMonth(); // 0-indexed
-  const day = now.getDate();
-  // June 26 – August 29 (conservative range covering NI + ROI summers)
-  if (month === 5 && day >= 26) return true; // late June
-  if (month === 6) return true;              // July
-  if (month === 7 && day <= 29) return true; // August up to 29th
-  return false;
 }

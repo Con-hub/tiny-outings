@@ -1,17 +1,17 @@
 import {
   type Event, type InsertEvent, events,
   type Place, type InsertPlace, places,
-  type UserProfile, type InsertProfile, userProfiles,
-  type Favourite, type InsertFavourite, favourites,
+  type PublicPrefs, visitorPrefs, visitorSaves,
   type Sponsor, type InsertSponsor, sponsors,
   type Reaction, type InsertReaction, reactions,
   type Review, type InsertReview, reviews,
 } from "@shared/schema";
 import { drizzle } from "drizzle-orm/better-sqlite3";
 import Database from "better-sqlite3";
-import { eq, and, like, inArray } from "drizzle-orm";
+import { eq, and, notLike } from "drizzle-orm";
+import { scheduleInfo, dayRange, datesInRange, londonNow, addDays, type ScheduleInfo } from "@shared/schedule";
 
-const sqlite = new Database("data.db");
+const sqlite = new Database(process.env.DB_PATH || "data.db");
 sqlite.pragma("journal_mode = WAL");
 
 // Create tables if they don't exist (needed for fresh deploys like Render)
@@ -38,7 +38,13 @@ sqlite.exec(`
     recurrence_pattern TEXT,
     child_features TEXT NOT NULL DEFAULT '[]',
     external_url TEXT,
-    is_featured INTEGER NOT NULL DEFAULT 0
+    is_featured INTEGER NOT NULL DEFAULT 0,
+    start_date TEXT,
+    end_date TEXT,
+    exceptions TEXT,
+    pauses TEXT,
+    confirmed_dates TEXT,
+    schedule_confirmed INTEGER DEFAULT 0
   );
   CREATE TABLE IF NOT EXISTS places (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -91,6 +97,24 @@ sqlite.exec(`
     session_id TEXT NOT NULL,
     created_at TEXT NOT NULL
   );
+  CREATE TABLE IF NOT EXISTS visitor_prefs (
+    visitor_id TEXT PRIMARY KEY,
+    location_city TEXT NOT NULL DEFAULT 'Belfast',
+    location_lat REAL NOT NULL DEFAULT 54.5973,
+    location_lng REAL NOT NULL DEFAULT -5.9301,
+    preferred_currency TEXT NOT NULL DEFAULT 'GBP',
+    distance_radius INTEGER NOT NULL DEFAULT 5,
+    age_bands TEXT NOT NULL DEFAULT '[]',
+    onboarding_done INTEGER NOT NULL DEFAULT 0,
+    updated_at TEXT NOT NULL
+  );
+  CREATE TABLE IF NOT EXISTS visitor_saves (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    visitor_id TEXT NOT NULL,
+    event_id INTEGER,
+    place_id INTEGER
+  );
+  CREATE INDEX IF NOT EXISTS idx_visitor_saves_visitor ON visitor_saves (visitor_id);
   CREATE TABLE IF NOT EXISTS favourites (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     user_id INTEGER NOT NULL,
@@ -99,7 +123,28 @@ sqlite.exec(`
   );
 `);
 
+// Additive migration for databases created before the schedule columns existed.
+// Only ADDs nullable columns; never drops, renames or rewrites existing data.
+{
+  const have = new Set((sqlite.prepare("PRAGMA table_info(events)").all() as { name: string }[]).map(c => c.name));
+  const add: [string, string][] = [
+    ["start_date", "TEXT"], ["end_date", "TEXT"], ["exceptions", "TEXT"],
+    ["pauses", "TEXT"], ["confirmed_dates", "TEXT"], ["schedule_confirmed", "INTEGER DEFAULT 0"],
+  ];
+  for (const [name, type] of add) {
+    if (!have.has(name)) sqlite.exec(`ALTER TABLE events ADD COLUMN ${name} ${type}`);
+  }
+}
+
 export const db = drizzle(sqlite);
+
+export type EventWithSchedule = Event & { distance?: number; schedule: ScheduleInfo };
+const withSchedule = <T extends Event>(e: T, now: Date): T & { schedule: ScheduleInfo } =>
+  ({ ...e, schedule: scheduleInfo(e as any, now) });
+
+// Demo/synthetic feedback written by older seeds is never shown publicly.
+const REAL_REACTION = notLike(reactions.sessionId, "sess_demo%");
+const REAL_REVIEW = notLike(reviews.sessionId, "sess_demo%");
 
 // Haversine distance in miles
 function haversineDistance(lat1: number, lng1: number, lat2: number, lng2: number): number {
@@ -113,17 +158,16 @@ function haversineDistance(lat1: number, lng1: number, lat2: number, lng2: numbe
   return R * c;
 }
 
-export interface IStorage {
-  // Events
-  getEvents(filters: {
-    lat?: number; lng?: number; radius?: number;
-    ageBands?: string[]; category?: string; day?: string;
-    freeOnly?: boolean; search?: string; sort?: string;
-  }): Promise<(Event & { distance?: number })[]>;
-  getEvent(id: number): Promise<Event | undefined>;
-  createEvent(event: InsertEvent): Promise<Event>;
+export interface EventFilters {
+  lat?: number; lng?: number; radius?: number;
+  ageBands?: string[]; category?: string; day?: string;
+  freeOnly?: boolean; search?: string; sort?: string; now?: Date;
+}
 
-  // Places
+export interface IStorage {
+  getEvents(filters: EventFilters): Promise<EventWithSchedule[]>;
+  getEvent(id: number, now?: Date): Promise<EventWithSchedule | undefined>;
+  createEvent(event: InsertEvent): Promise<Event>;
   getPlaces(filters: {
     lat?: number; lng?: number; radius?: number;
     ageBands?: string[]; category?: string; search?: string;
@@ -131,152 +175,86 @@ export interface IStorage {
   getPlace(id: number): Promise<Place | undefined>;
   createPlace(place: InsertPlace): Promise<Place>;
 
-  // Profile
-  getProfile(id: number): Promise<UserProfile | undefined>;
-  getOrCreateProfile(): Promise<UserProfile>;
-  updateProfile(id: number, data: Partial<InsertProfile>): Promise<UserProfile | undefined>;
+  // Anonymous per-visitor preferences and saved lists
+  getPrefs(visitorId: string): Promise<PublicPrefs>;
+  updatePrefs(visitorId: string, data: Partial<PublicPrefs>): Promise<PublicPrefs>;
+  getSaves(visitorId: string): Promise<{ id: number; eventId: number | null; placeId: number | null }[]>;
+  addSave(visitorId: string, eventId?: number, placeId?: number): Promise<{ id: number; eventId: number | null; placeId: number | null }>;
+  removeSave(visitorId: string, id: number): Promise<boolean>;
 
-  // Favourites
-  getFavourites(userId: number): Promise<Favourite[]>;
-  addFavourite(fav: InsertFavourite): Promise<Favourite>;
-  removeFavourite(id: number): Promise<void>;
-  isFavourite(userId: number, eventId?: number, placeId?: number): Promise<boolean>;
-
-  // Featured
-  getFeatured(lat: number, lng: number): Promise<{ events: (Event & { distance?: number })[]; places: (Place & { distance?: number })[] }>;
-
-  // Sponsors
+  getFeatured(lat: number, lng: number, ageBands?: string[], now?: Date): Promise<{ events: EventWithSchedule[]; places: (Place & { distance?: number })[] }>;
   getActiveSponsors(): Promise<Sponsor[]>;
   createSponsor(sponsor: InsertSponsor): Promise<Sponsor>;
 
-  // Reactions
   getReactionCounts(eventId: number): Promise<{ beenThere: number; recommend: number }>;
   addReaction(reaction: InsertReaction): Promise<Reaction>;
   hasReacted(eventId: number, sessionId: string, type: string): Promise<boolean>;
   getEventReactionCounts(eventIds: number[]): Promise<Record<number, { beenThere: number; recommend: number }>>;
-
-  // Reviews
   getReviews(eventId: number): Promise<Review[]>;
   addReview(review: InsertReview): Promise<Review>;
 }
 
 export class DatabaseStorage implements IStorage {
-  async getEvents(filters: {
-    lat?: number; lng?: number; radius?: number;
-    ageBands?: string[]; category?: string; day?: string;
-    freeOnly?: boolean; search?: string; sort?: string;
-  }): Promise<(Event & { distance?: number })[]> {
-    let allEvents = db.select().from(events).all();
+  async getEvents(filters: EventFilters): Promise<EventWithSchedule[]> {
+    const now = filters.now ?? new Date();
+    let list: EventWithSchedule[] = db.select().from(events).all().map(e => withSchedule(e, now));
 
-    // Filter by category
-    if (filters.category) {
-      allEvents = allEvents.filter(e => e.category === filters.category);
-    }
+    // Expired, finished and out-of-season sessions never appear in results.
+    list = list.filter(e => e.schedule.state !== "ended" && e.schedule.state !== "out-of-season");
 
-    // Filter by age bands
+    if (filters.category) list = list.filter(e => e.category === filters.category);
+
     if (filters.ageBands && filters.ageBands.length > 0) {
-      allEvents = allEvents.filter(e => {
+      list = list.filter(e => {
         const bands: string[] = JSON.parse(e.ageBands);
         return filters.ageBands!.some(b => bands.includes(b));
       });
     }
+    if (filters.freeOnly) list = list.filter(e => e.isFree);
 
-    // Filter by free
-    if (filters.freeOnly) {
-      allEvents = allEvents.filter(e => e.isFree);
-    }
-
-    // Filter by day
-    if (filters.day) {
-      const now = new Date();
-      const today = now.toISOString().split("T")[0];
-      const tomorrow = new Date(now.getTime() + 86400000).toISOString().split("T")[0];
-      const weekEnd = new Date(now.getTime() + 7 * 86400000).toISOString().split("T")[0];
-      const dayOfWeek = now.getDay();
-      const saturdayOffset = (6 - dayOfWeek + 7) % 7;
-      const saturday = new Date(now.getTime() + saturdayOffset * 86400000).toISOString().split("T")[0];
-      const sunday = new Date(now.getTime() + (saturdayOffset + 1) * 86400000).toISOString().split("T")[0];
-
-      // Helper: check if a recurring event falls on a given day number (0=Sun, 6=Sat)
-      const DAY_NAMES = ["sunday", "monday", "tuesday", "wednesday", "thursday", "friday", "saturday"];
-      const recursFallsOnDay = (e: Event, targetDayNum: number): boolean => {
-        if (!e.recurring || !e.recurrencePattern) return false;
-        const pattern = e.recurrencePattern.toLowerCase();
-        // Check if pattern mentions the target day name
-        if (pattern.includes(DAY_NAMES[targetDayNum])) return true;
-        // "Every day" / "Daily" patterns match any day
-        if (pattern.includes("every day") || pattern.includes("daily")) return true;
-        // "Every week" without a specific day — use the original event date's day
-        if (pattern.includes("weekly") || pattern.includes("every week")) {
-          const eventDate = new Date(e.date + "T00:00:00");
-          return eventDate.getDay() === targetDayNum;
-        }
-        return false;
-      };
-
-      // Helper: check if a recurring event falls on any of the given day numbers
-      const recursFallsOnAny = (e: Event, targetDays: number[]): boolean => {
-        return targetDays.some(d => recursFallsOnDay(e, d));
-      };
-
-      switch (filters.day) {
-        case "today":
-          allEvents = allEvents.filter(e => e.date === today || recursFallsOnDay(e, dayOfWeek));
-          break;
-        case "tomorrow": {
-          const tomorrowDayNum = (dayOfWeek + 1) % 7;
-          allEvents = allEvents.filter(e => e.date === tomorrow || recursFallsOnDay(e, tomorrowDayNum));
-          break;
-        }
-        case "this-week":
-        case "thisweek": {
-          // Collect the day numbers for the next 7 days
-          const weekDays = Array.from({ length: 7 }, (_, i) => (dayOfWeek + i) % 7);
-          allEvents = allEvents.filter(e => (e.date >= today && e.date <= weekEnd) || recursFallsOnAny(e, weekDays));
-          break;
-        }
-        case "weekend": {
-          allEvents = allEvents.filter(e => (e.date === saturday || e.date === sunday) || recursFallsOnAny(e, [6, 0]));
-          break;
-        }
+    // Day filters only match sessions with a real (or clearly "usual") date in range.
+    const range = filters.day ? dayRange(filters.day, now) : null;
+    if (range) {
+      const matched: EventWithSchedule[] = [];
+      for (const e of list) {
+        if (e.schedule.state !== "dated") continue;
+        const ds = datesInRange(e as any, range.from, range.to, now);
+        if (ds.length) matched.push({ ...e, schedule: { ...e.schedule, nextDate: ds[0], upcoming: ds.slice(0, 3) } });
       }
+      list = matched;
     }
 
-    // Filter by search
     if (filters.search) {
-      const s = filters.search.toLowerCase();
-      allEvents = allEvents.filter(e =>
-        e.title.toLowerCase().includes(s) ||
-        e.description.toLowerCase().includes(s) ||
-        e.venueName.toLowerCase().includes(s) ||
-        e.city.toLowerCase().includes(s)
-      );
+      const q = filters.search.toLowerCase();
+      list = list.filter(e =>
+        e.title.toLowerCase().includes(q) || e.description.toLowerCase().includes(q) ||
+        e.venueName.toLowerCase().includes(q) || e.city.toLowerCase().includes(q));
     }
 
-    // Calculate distance and filter by radius
     if (filters.lat !== undefined && filters.lng !== undefined) {
       const radius = filters.radius || 25;
-      const withDistance = allEvents.map(e => ({
-        ...e,
-        distance: haversineDistance(filters.lat!, filters.lng!, e.latitude, e.longitude),
-      }));
-      const filtered = withDistance.filter(e => e.distance <= radius);
-      // Sort: "soonest" by date/time, default is "nearest" by distance
-      if (filters.sort === "soonest") {
-        return filtered.sort((a, b) => {
-          const dateCompare = a.date.localeCompare(b.date);
-          if (dateCompare !== 0) return dateCompare;
-          return a.startTime.localeCompare(b.startTime);
-        });
-      }
-      return filtered.sort((a, b) => a.distance - b.distance);
+      list = list
+        .map(e => ({ ...e, distance: haversineDistance(filters.lat!, filters.lng!, e.latitude, e.longitude) }))
+        .filter(e => e.distance <= radius);
     }
 
-    return allEvents;
+    const soonest = (a: EventWithSchedule, b: EventWithSchedule) => {
+      // Dated sessions first by date/time; undated community groups after them.
+      if (a.schedule.nextDate && b.schedule.nextDate) {
+        return a.schedule.nextDate.localeCompare(b.schedule.nextDate) || a.startTime.localeCompare(b.startTime);
+      }
+      if (a.schedule.nextDate) return -1;
+      if (b.schedule.nextDate) return 1;
+      return (a.distance ?? 0) - (b.distance ?? 0);
+    };
+    if (filters.sort === "soonest") return list.sort(soonest);
+    if (filters.lat !== undefined) return list.sort((a, b) => (a.distance ?? 0) - (b.distance ?? 0));
+    return list;
   }
 
-  async getEvent(id: number): Promise<Event | undefined> {
-    return db.select().from(events).where(eq(events.id, id)).get();
+  async getEvent(id: number, now: Date = new Date()): Promise<EventWithSchedule | undefined> {
+    const e = db.select().from(events).where(eq(events.id, id)).get();
+    return e ? withSchedule(e, now) : undefined;
   }
 
   async createEvent(event: InsertEvent): Promise<Event> {
@@ -331,90 +309,68 @@ export class DatabaseStorage implements IStorage {
     return db.insert(places).values(place).returning().get();
   }
 
-  async getProfile(id: number): Promise<UserProfile | undefined> {
-    return db.select().from(userProfiles).where(eq(userProfiles.id, id)).get();
+  async getPrefs(visitorId: string): Promise<PublicPrefs> {
+    const row = db.select().from(visitorPrefs).where(eq(visitorPrefs.visitorId, visitorId)).get();
+    return toPublicPrefs(row);
   }
 
-  async getOrCreateProfile(): Promise<UserProfile> {
-    const existing = db.select().from(userProfiles).get();
-    if (existing) return existing;
-    return db.insert(userProfiles).values({}).returning().get();
-  }
-
-  async updateProfile(id: number, data: Partial<InsertProfile>): Promise<UserProfile | undefined> {
-    const result = db.update(userProfiles).set(data).where(eq(userProfiles.id, id)).returning().get();
-    return result;
-  }
-
-  async getFavourites(userId: number): Promise<Favourite[]> {
-    return db.select().from(favourites).where(eq(favourites.userId, userId)).all();
-  }
-
-  async addFavourite(fav: InsertFavourite): Promise<Favourite> {
-    return db.insert(favourites).values(fav).returning().get();
-  }
-
-  async removeFavourite(id: number): Promise<void> {
-    db.delete(favourites).where(eq(favourites.id, id)).run();
-  }
-
-  async isFavourite(userId: number, eventId?: number, placeId?: number): Promise<boolean> {
-    if (eventId) {
-      const f = db.select().from(favourites)
-        .where(and(eq(favourites.userId, userId), eq(favourites.eventId, eventId))).get();
-      return !!f;
+  async updatePrefs(visitorId: string, data: Partial<PublicPrefs>): Promise<PublicPrefs> {
+    const existing = db.select().from(visitorPrefs).where(eq(visitorPrefs.visitorId, visitorId)).get();
+    const patch: Record<string, unknown> = { updatedAt: new Date().toISOString() };
+    if (data.locationCity !== undefined) patch.locationCity = data.locationCity;
+    if (data.locationLat !== undefined) patch.locationLat = data.locationLat;
+    if (data.locationLng !== undefined) patch.locationLng = data.locationLng;
+    if (data.preferredCurrency !== undefined) patch.preferredCurrency = data.preferredCurrency;
+    if (data.distanceRadius !== undefined) patch.distanceRadius = data.distanceRadius;
+    if (data.ageBands !== undefined) patch.ageBands = JSON.stringify(data.ageBands);
+    if (data.onboardingDone !== undefined) patch.onboardingDone = data.onboardingDone;
+    if (existing) {
+      db.update(visitorPrefs).set(patch).where(eq(visitorPrefs.visitorId, visitorId)).run();
+    } else {
+      db.insert(visitorPrefs).values({ visitorId, updatedAt: patch.updatedAt as string, ...patch } as any).run();
     }
-    if (placeId) {
-      const f = db.select().from(favourites)
-        .where(and(eq(favourites.userId, userId), eq(favourites.placeId, placeId))).get();
-      return !!f;
-    }
-    return false;
+    return this.getPrefs(visitorId);
   }
 
-  async getFeatured(lat: number, lng: number): Promise<{ events: (Event & { distance?: number })[]; places: (Place & { distance?: number })[] }> {
-    const now = new Date();
-    const today = now.toISOString().split("T")[0];
-    const dayOfWeek = now.getDay();
-    const DAY_NAMES = ["sunday", "monday", "tuesday", "wednesday", "thursday", "friday", "saturday"];
-    const todayName = DAY_NAMES[dayOfWeek];
-    // Two-week lookahead window for Our Picks
-    const twoWeeksOut = new Date(now.getTime() + 14 * 86400000).toISOString().split("T")[0];
+  async getSaves(visitorId: string) {
+    return db.select().from(visitorSaves).where(eq(visitorSaves.visitorId, visitorId)).all()
+      .map(r => ({ id: r.id, eventId: r.eventId, placeId: r.placeId }));
+  }
 
-    const isUpcomingOrRecurringToday = (e: Event): boolean => {
-      if (e.recurring && e.recurrencePattern) {
-        const pattern = e.recurrencePattern.toLowerCase();
-        // Daily/every day — always upcoming
-        if (pattern.includes("every day") || pattern.includes("daily")) return true;
-        // Falls on today's weekday name
-        if (pattern.includes(todayName)) return true;
-        // Falls on another weekday that is in the next 14 days — always show
-        for (const day of DAY_NAMES) {
-          if (pattern.includes(day)) return true;
-        }
-        // Weekly recurring based on event's own date weekday
-        if (pattern.includes("weekly") || pattern.includes("every week")) return true;
-        return false;
-      }
-      // One-off event: only show if the date is today or in the future (within 14 days)
-      return e.date >= today && e.date <= twoWeeksOut;
-    };
+  async addSave(visitorId: string, eventId?: number, placeId?: number) {
+    const existing = db.select().from(visitorSaves).where(and(
+      eq(visitorSaves.visitorId, visitorId),
+      eventId ? eq(visitorSaves.eventId, eventId) : eq(visitorSaves.placeId, placeId!),
+    )).get();
+    const row = existing ?? db.insert(visitorSaves).values({ visitorId, eventId: eventId ?? null, placeId: eventId ? null : placeId ?? null }).returning().get();
+    return { id: row.id, eventId: row.eventId, placeId: row.placeId };
+  }
 
-    const allEvents = db.select().from(events).all()
-      .filter(e => e.isFeatured && isUpcomingOrRecurringToday(e));
-    const allPlaces = db.select().from(places).all().filter(p => p.isFeatured);
+  async removeSave(visitorId: string, id: number): Promise<boolean> {
+    // Scoped to the visitor: one visitor can never delete another's saved item.
+    const r = db.delete(visitorSaves).where(and(eq(visitorSaves.id, id), eq(visitorSaves.visitorId, visitorId))).run();
+    return r.changes > 0;
+  }
 
-    const eventsWithDist = allEvents.map(e => ({
-      ...e,
-      distance: haversineDistance(lat, lng, e.latitude, e.longitude),
-    })).sort((a, b) => a.distance - b.distance).slice(0, 6);
+  async getFeatured(lat: number, lng: number, ageBands?: string[], now: Date = new Date()) {
+    const today = londonNow(now).date;
+    const twoWeeksOut = addDays(today, 14);
+    const match = (bandsJson: string) => !ageBands?.length || ageBands.some(b => (JSON.parse(bandsJson) as string[]).includes(b));
 
-    const placesWithDist = allPlaces.map(p => ({
-      ...p,
-      distance: haversineDistance(lat, lng, p.latitude, p.longitude),
-    })).sort((a, b) => a.distance - b.distance).slice(0, 4);
+    // Our Picks only shows sessions with a real upcoming date in the next 14 days.
+    const evs = db.select().from(events).all()
+      .filter(e => e.isFeatured && match(e.ageBands))
+      .map(e => withSchedule(e, now))
+      .filter(e => e.schedule.state === "dated" && e.schedule.nextDate! <= twoWeeksOut)
+      .map(e => ({ ...e, distance: haversineDistance(lat, lng, e.latitude, e.longitude) }))
+      .sort((a, b) => a.distance - b.distance).slice(0, 6);
 
-    return { events: eventsWithDist, places: placesWithDist };
+    const pls = db.select().from(places).all()
+      .filter(p => p.isFeatured && match(p.ageBands))
+      .map(p => ({ ...p, distance: haversineDistance(lat, lng, p.latitude, p.longitude) }))
+      .sort((a, b) => a.distance - b.distance).slice(0, 4);
+
+    return { events: evs, places: pls };
   }
 
   async getActiveSponsors(): Promise<Sponsor[]> {
@@ -426,7 +382,7 @@ export class DatabaseStorage implements IStorage {
   }
 
   async getReactionCounts(eventId: number): Promise<{ beenThere: number; recommend: number }> {
-    const all = db.select().from(reactions).where(eq(reactions.eventId, eventId)).all();
+    const all = db.select().from(reactions).where(and(eq(reactions.eventId, eventId), REAL_REACTION)).all();
     return {
       beenThere: all.filter(r => r.type === "been_there").length,
       recommend: all.filter(r => r.type === "recommend").length,
@@ -445,7 +401,7 @@ export class DatabaseStorage implements IStorage {
 
   async getEventReactionCounts(eventIds: number[]): Promise<Record<number, { beenThere: number; recommend: number }>> {
     if (eventIds.length === 0) return {};
-    const all = db.select().from(reactions).all();
+    const all = db.select().from(reactions).where(REAL_REACTION).all();
     const result: Record<number, { beenThere: number; recommend: number }> = {};
     for (const id of eventIds) {
       const forEvent = all.filter(r => r.eventId === id);
@@ -458,12 +414,26 @@ export class DatabaseStorage implements IStorage {
   }
 
   async getReviews(eventId: number): Promise<Review[]> {
-    return db.select().from(reviews).where(eq(reviews.eventId, eventId)).all();
+    return db.select().from(reviews).where(and(eq(reviews.eventId, eventId), REAL_REVIEW)).all();
   }
 
   async addReview(review: InsertReview): Promise<Review> {
     return db.insert(reviews).values(review).returning().get();
   }
+}
+
+function toPublicPrefs(row?: typeof visitorPrefs.$inferSelect): PublicPrefs {
+  if (!row) {
+    return { locationCity: "Belfast", locationLat: 54.5973, locationLng: -5.9301, preferredCurrency: "GBP",
+      distanceRadius: 5, ageBands: [], onboardingDone: false };
+  }
+  let bands: string[] = [];
+  try { bands = JSON.parse(row.ageBands); } catch {}
+  return {
+    locationCity: row.locationCity, locationLat: row.locationLat, locationLng: row.locationLng,
+    preferredCurrency: row.preferredCurrency, distanceRadius: row.distanceRadius,
+    ageBands: bands, onboardingDone: row.onboardingDone,
+  };
 }
 
 export const storage = new DatabaseStorage();

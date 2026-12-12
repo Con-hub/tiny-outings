@@ -1,14 +1,11 @@
 import { Card } from "@/components/ui/card";
 import { AgeBandBadge } from "./age-band-badge";
 import { MapPin, Clock, Calendar } from "lucide-react";
-import {
-  formatCost, formatFriendlyDate, pickCardBadge, getNextOccurrenceDate,
-  isTermTimeEvent, isDuringSummerHolidays,
-} from "@/lib/constants";
-import type { Event } from "@shared/schema";
+import { formatCost, pickCardBadge, scheduleSummary } from "@/lib/constants";
+import type { EventView } from "@shared/schema";
 
 interface EventCardProps {
-  event: Event & { distance?: number };
+  event: EventView;
   onClick: () => void;
   compact?: boolean;
 }
@@ -16,7 +13,7 @@ interface EventCardProps {
 export function EventCard({ event, onClick, compact }: EventCardProps) {
   const ageBands: string[] = JSON.parse(event.ageBands);
   const badge = pickCardBadge(event);
-  const displayDate = getNextOccurrenceDate(event);
+  const sched = scheduleSummary(event.schedule);
 
   return (
     <Card
@@ -63,13 +60,17 @@ export function EventCard({ event, onClick, compact }: EventCardProps) {
         <div className="flex items-center gap-2 text-[13px] text-muted-foreground flex-wrap">
           <span className="inline-flex items-center gap-1">
             <Calendar className="w-3.5 h-3.5 flex-shrink-0" />
-            {formatFriendlyDate(displayDate)}
+            {sched.primary}
           </span>
-          <span className="text-border">·</span>
-          <span className="inline-flex items-center gap-1">
-            <Clock className="w-3.5 h-3.5 flex-shrink-0" />
-            {event.startTime}{event.endTime ? `\u2013${event.endTime}` : ""}
-          </span>
+          {event.schedule.state === "dated" && (
+            <>
+              <span className="text-border">·</span>
+              <span className="inline-flex items-center gap-1">
+                <Clock className="w-3.5 h-3.5 flex-shrink-0" />
+                {event.startTime}{event.endTime ? `\u2013${event.endTime}` : ""}
+              </span>
+            </>
+          )}
           <span className="text-border">·</span>
           <span className="inline-flex items-center gap-1 truncate max-w-[140px]">
             <MapPin className="w-3.5 h-3.5 flex-shrink-0" />
@@ -77,25 +78,19 @@ export function EventCard({ event, onClick, compact }: EventCardProps) {
           </span>
         </div>
 
-        {/* Recurrence + price row */}
-        <div className="flex items-center justify-between">
-          {event.recurring && event.recurrencePattern && (
-            <span className="text-[11px] text-primary font-medium truncate max-w-[60%]">
-              {event.recurrencePattern}
-            </span>
-          )}
+        {/* Schedule honesty + price row */}
+        <div className="flex items-center justify-between gap-2">
+          <span
+            className={`text-[11px] font-medium truncate ${sched.warn ? "text-amber-700 dark:text-amber-400" : "text-primary"}`}
+            data-testid={`schedule-note-${event.id}`}
+          >
+            {event.schedule.state === "dated" && event.recurring ? event.schedule.label + (sched.warn ? " · not confirmed" : "")
+              : sched.secondary}
+          </span>
           <span className={`text-sm font-bold ml-auto ${event.isFree ? "text-primary" : ""}`}>
             {formatCost(event.cost, event.currency, event.isFree)}
           </span>
         </div>
-        {/* Summer warning for term-time events */}
-        {isTermTimeEvent(event.recurrencePattern) && isDuringSummerHolidays() && (
-          <div className="mt-1">
-            <span className="inline-flex items-center gap-1 text-[10px] font-semibold text-amber-700 dark:text-amber-400 bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-800 rounded-full px-2 py-0.5">
-              ⚠️ May not run during summer — check before visiting
-            </span>
-          </div>
-        )}
       </div>
     </Card>
   );

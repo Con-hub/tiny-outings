@@ -24,7 +24,9 @@ export default function ExplorePage() {
     queryParams.set("lng", String(profile.locationLng));
     queryParams.set("radius", String(profile.distanceRadius));
   }
-  if (selectedAgeBands.length > 0) queryParams.set("ageBands", selectedAgeBands.join(","));
+  // Saved age preference applies unless the visitor picks something explicit.
+  const effectiveBands = selectedAgeBands.length > 0 ? selectedAgeBands : (profile?.ageBands ?? []);
+  if (effectiveBands.length > 0) queryParams.set("ageBands", effectiveBands.join(","));
   if (selectedCategory) queryParams.set("category", selectedCategory);
   if (search) queryParams.set("search", search);
 
