@@ -259,7 +259,7 @@ export function scheduleInfo(e: ScheduleEvent, now: Date = new Date()): Schedule
 
   const p = r.parsed!;
   if (p.kind !== "weekly" || (p.block && !r.endDate)) {
-    return none("discovery", "Regular group", "No fixed dates listed. Check with the organiser.");
+    return none("discovery", "Regular group", "This group does not publish fixed dates here. Check with the organiser before you go.");
   }
 
   // Explicit pause covering today, or term-only group during a break.
