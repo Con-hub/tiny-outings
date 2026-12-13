@@ -5,14 +5,14 @@ import { DetailSheet } from "@/components/detail-sheet";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Heart, MapPin, Calendar, Clock, X, Sparkles } from "lucide-react";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
-import { formatFriendlyDate, getNextOccurrenceDate } from "@/lib/constants";
-import type { Event, Place } from "@shared/schema";
+import { scheduleSummary } from "@/lib/constants";
+import type { EventView, Place } from "@shared/schema";
 
 interface EnrichedFav {
   id: number;
   eventId: number | null;
   placeId: number | null;
-  event: Event | null;
+  event: EventView | null;
   place: Place | null;
 }
 
@@ -20,7 +20,7 @@ export default function FavouritesPage() {
   const { data: favourites, isLoading } = useQuery<EnrichedFav[]>({
     queryKey: ["/api/favourites"],
   });
-  const [selectedEvent, setSelectedEvent] = useState<Event | null>(null);
+  const [selectedEvent, setSelectedEvent] = useState<EventView | null>(null);
   const [selectedPlace, setSelectedPlace] = useState<Place | null>(null);
 
   const savedEvents = favourites?.filter(f => f.event) || [];
@@ -83,12 +83,14 @@ export default function FavouritesPage() {
                     <div className="flex items-center gap-2 mt-1 text-xs text-muted-foreground">
                       <span className="inline-flex items-center gap-1">
                         <Calendar className="w-3 h-3" />
-                        {formatFriendlyDate(getNextOccurrenceDate(ev))}
+                        {scheduleSummary(ev.schedule).primary}
                       </span>
-                      <span className="inline-flex items-center gap-1">
-                        <Clock className="w-3 h-3" />
-                        {ev.startTime}
-                      </span>
+                      {ev.schedule.state === "dated" && (
+                        <span className="inline-flex items-center gap-1">
+                          <Clock className="w-3 h-3" />
+                          {ev.startTime}
+                        </span>
+                      )}
                       <span className="inline-flex items-center gap-1 truncate">
                         <MapPin className="w-3 h-3 flex-shrink-0" />
                         {ev.city}

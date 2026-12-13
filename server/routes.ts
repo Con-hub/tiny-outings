@@ -3,6 +3,23 @@ import { createServer, type Server } from "http";
 import { storage } from "./storage";
 import { seedDatabase } from "./seed";
 import { CITIES } from "./cities";
+import type { PublicPrefs } from "@shared/schema";
+
+const AGE_BANDS = ["baby", "toddler", "preschooler"];
+const isNum = (n: unknown): n is number => typeof n === "number" && Number.isFinite(n);
+const VISITOR_RE = /^[A-Za-z0-9_-]{16,64}$/;
+function visitorId(req: any): string | null {
+  const v = req.get("x-visitor-id");
+  return v && VISITOR_RE.test(v) ? v : null;
+}
+/** Test hook: ?now=ISO is honoured only outside production so date boundaries can be tested. */
+function requestNow(req: any): Date {
+  if ((process.env.NODE_ENV !== "production" || process.env.TINY_TEST_NOW === "1") && typeof req.query.now === "string") {
+    const d = new Date(req.query.now);
+    if (!isNaN(d.getTime())) return d;
+  }
+  return new Date();
+}
 
 export async function registerRoutes(
   httpServer: Server,
@@ -16,16 +33,28 @@ export async function registerRoutes(
     res.json(CITIES);
   });
 
-  // Profile
-  app.get("/api/profile", async (_req, res) => {
-    const profile = await storage.getOrCreateProfile();
-    res.json(profile);
+  // ── Anonymous visitor preferences ──
+  // The client keeps a random token in its own browser and sends it as X-Visitor-Id.
+  // No account, name or date of birth is collected or returned. Legacy shared
+  // profile/favourite rows are never read or assigned to visitors.
+  app.get("/api/profile", async (req, res) => {
+    const id = visitorId(req);
+    res.json(id ? await storage.getPrefs(id) : await storage.getPrefs("__none__"));
   });
 
   app.put("/api/profile", async (req, res) => {
-    const profile = await storage.getOrCreateProfile();
-    const updated = await storage.updateProfile(profile.id, req.body);
-    res.json(updated);
+    const id = visitorId(req);
+    if (!id) return res.status(400).json({ message: "Missing visitor id" });
+    const body = req.body ?? {};
+    const patch: Partial<PublicPrefs> = {};
+    if (typeof body.locationCity === "string" && body.locationCity.trim()) patch.locationCity = body.locationCity.trim().slice(0, 60);
+    if (isNum(body.locationLat) && body.locationLat >= -90 && body.locationLat <= 90) patch.locationLat = body.locationLat;
+    if (isNum(body.locationLng) && body.locationLng >= -180 && body.locationLng <= 180) patch.locationLng = body.locationLng;
+    if (body.preferredCurrency === "GBP" || body.preferredCurrency === "EUR") patch.preferredCurrency = body.preferredCurrency;
+    if (isNum(body.distanceRadius) && body.distanceRadius >= 1 && body.distanceRadius <= 200) patch.distanceRadius = Math.round(body.distanceRadius);
+    if (Array.isArray(body.ageBands)) patch.ageBands = Array.from(new Set(body.ageBands.filter((b: any) => AGE_BANDS.includes(b))));
+    if (typeof body.onboardingDone === "boolean") patch.onboardingDone = body.onboardingDone;
+    res.json(await storage.updatePrefs(id, patch));
   });
 
   // Events
@@ -41,12 +70,13 @@ export async function registerRoutes(
     if (free === "true") filters.freeOnly = true;
     if (search) filters.search = search as string;
     if (sort) filters.sort = sort as string;
+    filters.now = requestNow(req);
     const result = await storage.getEvents(filters);
     res.json(result);
   });
 
   app.get("/api/events/:id", async (req, res) => {
-    const event = await storage.getEvent(parseInt(req.params.id));
+    const event = await storage.getEvent(parseInt(req.params.id), requestNow(req));
     if (!event) return res.status(404).json({ message: "Event not found" });
     res.json(event);
   });
@@ -71,46 +101,42 @@ export async function registerRoutes(
     res.json(place);
   });
 
-  // Featured
+  // Featured (Our Picks): featured sessions with a real date in the next 14 days
   app.get("/api/featured", async (req, res) => {
     const lat = parseFloat(req.query.lat as string) || 54.5973;
     const lng = parseFloat(req.query.lng as string) || -5.9301;
-    const featured = await storage.getFeatured(lat, lng);
-    res.json(featured);
+    const bands = req.query.ageBands ? (req.query.ageBands as string).split(",").filter(b => AGE_BANDS.includes(b)) : undefined;
+    res.json(await storage.getFeatured(lat, lng, bands, requestNow(req)));
   });
 
-  // Favourites
-  app.get("/api/favourites", async (_req, res) => {
-    const profile = await storage.getOrCreateProfile();
-    const favs = await storage.getFavourites(profile.id);
-    // Enrich with event/place data
-    const enriched = await Promise.all(favs.map(async (f) => {
-      if (f.eventId) {
-        const event = await storage.getEvent(f.eventId);
-        return { ...f, event, place: null };
-      }
-      if (f.placeId) {
-        const place = await storage.getPlace(f.placeId);
-        return { ...f, event: null, place };
-      }
+  // Saved list: private to the visitor
+  app.get("/api/favourites", async (req, res) => {
+    const id = visitorId(req);
+    if (!id) return res.json([]);
+    const now = requestNow(req);
+    const saves = await storage.getSaves(id);
+    const enriched = await Promise.all(saves.map(async (f) => {
+      if (f.eventId) return { ...f, event: (await storage.getEvent(f.eventId, now)) ?? null, place: null };
+      if (f.placeId) return { ...f, event: null, place: (await storage.getPlace(f.placeId)) ?? null };
       return { ...f, event: null, place: null };
     }));
     res.json(enriched);
   });
 
   app.post("/api/favourites", async (req, res) => {
-    const profile = await storage.getOrCreateProfile();
-    const { eventId, placeId } = req.body;
-    // Check if already favourited
-    const exists = await storage.isFavourite(profile.id, eventId, placeId);
-    if (exists) return res.status(409).json({ message: "Already favourited" });
-    const fav = await storage.addFavourite({ userId: profile.id, eventId, placeId });
-    res.json(fav);
+    const id = visitorId(req);
+    if (!id) return res.status(400).json({ message: "Missing visitor id" });
+    const eventId = Number.isInteger(req.body?.eventId) ? req.body.eventId : undefined;
+    const placeId = Number.isInteger(req.body?.placeId) ? req.body.placeId : undefined;
+    if (!eventId && !placeId) return res.status(400).json({ message: "eventId or placeId required" });
+    res.json(await storage.addSave(id, eventId, placeId));
   });
 
   app.delete("/api/favourites/:id", async (req, res) => {
-    await storage.removeFavourite(parseInt(req.params.id));
-    res.json({ success: true });
+    const id = visitorId(req);
+    if (!id) return res.status(400).json({ message: "Missing visitor id" });
+    const ok = await storage.removeSave(id, parseInt(req.params.id));
+    res.json({ success: ok });
   });
 
   // Sponsors
@@ -157,8 +183,9 @@ export async function registerRoutes(
 
   app.post("/api/events/:id/reviews", async (req, res) => {
     const eventId = parseInt(req.params.id);
-    const { displayName, text, sessionId } = req.body;
-    if (!displayName || !text || !sessionId) return res.status(400).json({ message: "displayName, text, and sessionId required" });
+    const { text, sessionId } = req.body;
+    const displayName = "A parent"; // names are not collected
+    if (!text || !sessionId) return res.status(400).json({ message: "text and sessionId required" });
     if (text.length > 200) return res.status(400).json({ message: "Review too long (max 200 chars)" });
     const review = await storage.addReview({ eventId, displayName, text, sessionId, createdAt: new Date().toISOString() });
     res.json(review);

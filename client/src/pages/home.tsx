@@ -10,7 +10,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { Sparkles, ArrowUpDown, Baby, Maximize2, ChevronRight, Calendar, Search } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { formatGroupDate, DISTANCE_OPTIONS } from "@/lib/constants";
-import type { Event, Place, UserProfile, Sponsor } from "@shared/schema";
+import type { EventView, Place, UserProfile, Sponsor } from "@shared/schema";
 
 type QuickFilter = "today" | "thisweek" | "weekend" | "free" | "indoor" | null;
 type AgeBandFilter = "baby" | "toddler" | "preschooler";
@@ -23,7 +23,7 @@ export default function HomePage() {
   const [freeOnly, setFreeOnly] = useState(false);
   const [search, setSearch] = useState("");
   const [sortBy, setSortBy] = useState<"nearest" | "soonest">("nearest");
-  const [selectedEvent, setSelectedEvent] = useState<(Event & { distance?: number }) | null>(null);
+  const [selectedEvent, setSelectedEvent] = useState<EventView | null>(null);
   const [selectedPlace, setSelectedPlace] = useState<(Place & { distance?: number }) | null>(null);
   const [quickFilter, setQuickFilter] = useState<QuickFilter>(null);
   const [quickAgeBand, setQuickAgeBand] = useState<AgeBandFilter | null>(null);
@@ -33,9 +33,11 @@ export default function HomePage() {
   const effectiveDay = quickFilter === "today" ? "today" : quickFilter === "thisweek" ? "thisweek" : quickFilter === "weekend" ? "weekend" : selectedDay;
   const effectiveFree = quickFilter === "free" ? true : freeOnly;
   // Merge quick age band with manual age band selection
+  // Saved preference (Settings) applies unless the visitor picks something explicit here.
+  const prefBands = profile?.ageBands ?? [];
   const effectiveAgeBands = quickAgeBand
     ? selectedAgeBands.includes(quickAgeBand) ? selectedAgeBands : [quickAgeBand, ...selectedAgeBands]
-    : selectedAgeBands;
+    : selectedAgeBands.length > 0 ? selectedAgeBands : prefBands;
 
   const queryParams = new URLSearchParams();
   if (profile) {
@@ -50,13 +52,13 @@ export default function HomePage() {
   if (search) queryParams.set("search", search);
   queryParams.set("sort", sortBy);
 
-  const { data: events, isLoading } = useQuery<(Event & { distance?: number })[]>({
+  const { data: events, isLoading } = useQuery<EventView[]>({
     queryKey: ["/api/events", `?${queryParams.toString()}`],
     enabled: !!profile,
   });
 
-  const { data: featured } = useQuery<{ events: (Event & { distance?: number })[]; places: (Place & { distance?: number })[] }>({
-    queryKey: ["/api/featured", `?lat=${profile?.locationLat}&lng=${profile?.locationLng}`],
+  const { data: featured } = useQuery<{ events: EventView[]; places: (Place & { distance?: number })[] }>({
+    queryKey: ["/api/featured", `?lat=${profile?.locationLat}&lng=${profile?.locationLng}${prefBands.length ? `&ageBands=${prefBands.join(",")}` : ""}`],
     enabled: !!profile,
   });
 
@@ -104,22 +106,20 @@ export default function HomePage() {
     return filtered;
   }, [events, featured, showFeatured, quickFilter]);
 
-  // Group events by date for sticky day headers
+  // Group by the server-computed date. Groups without fixed dates go last and imply no date.
+  const UNDATED = "undated";
   const groupedEvents = useMemo(() => {
-    const groups: { date: string; label: string; events: (Event & { distance?: number })[] }[] = [];
+    const groups: { date: string; label: string; events: EventView[] }[] = [];
     for (const event of displayEvents) {
-      const existing = groups.find(g => g.date === event.date);
-      if (existing) {
-        existing.events.push(event);
-      } else {
-        groups.push({
-          date: event.date,
-          label: formatGroupDate(event.date),
-          events: [event],
-        });
+      const key = event.schedule.nextDate ?? UNDATED;
+      let g = groups.find(x => x.date === key);
+      if (!g) {
+        g = { date: key, label: key === UNDATED ? "Regular groups · check dates with the organiser" : formatGroupDate(key), events: [] };
+        groups.push(g);
       }
+      g.events.push(event);
     }
-    groups.sort((a, b) => a.date.localeCompare(b.date));
+    groups.sort((a, b) => (a.date === UNDATED ? 1 : b.date === UNDATED ? -1 : a.date.localeCompare(b.date)));
     return groups;
   }, [displayEvents]);
 

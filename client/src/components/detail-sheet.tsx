@@ -3,17 +3,18 @@ import { Button } from "@/components/ui/button";
 import { AgeBandBadge } from "./age-band-badge";
 import { FeatureBadge } from "./feature-badge";
 import { Heart, MapPin, Clock, Navigation, ExternalLink, Calendar, RotateCw, Share2, CalendarPlus } from "lucide-react";
-import { formatDistance, formatCost, getCategoryLabel, formatFriendlyDate, getNextRecurringDates, generateICS, downloadFile, getHelperSentence, getNextOccurrenceDate, isTermTimeEvent, isDuringSummerHolidays } from "@/lib/constants";
+import { formatDistance, formatCost, getCategoryLabel, formatFriendlyDate, generateICS, downloadFile, getHelperSentence, scheduleSummary } from "@/lib/constants";
+import { formatDateUK } from "@shared/schedule";
 import { apiRequest } from "@/lib/queryClient";
 import { queryClient } from "@/lib/queryClient";
 import { useQuery } from "@tanstack/react-query";
 import { useToast } from "@/hooks/use-toast";
-import type { Event, Place } from "@shared/schema";
+import type { EventView, Place } from "@shared/schema";
 
 interface DetailSheetProps {
   open: boolean;
   onClose: () => void;
-  event?: (Event & { distance?: number }) | null;
+  event?: EventView | null;
   place?: (Place & { distance?: number }) | null;
 }
 
@@ -33,9 +34,11 @@ export function DetailSheet({ open, onClose, event, place }: DetailSheetProps) {
     isEvent ? f.eventId === event!.id : f.placeId === place!.id
   )?.id;
 
-  const nextDates = isEvent && event!.recurring && event!.recurrencePattern
-    ? getNextRecurringDates(event!.recurrencePattern, 3)
-    : [];
+  // Detail may be opened from a list row; always use the schedule the server computed.
+  const sched = isEvent ? event!.schedule : null;
+  const summary = sched ? scheduleSummary(sched) : null;
+  const nextDate = sched?.state === "dated" ? sched.nextDate : null;
+  const unconfirmed = sched?.status !== "confirmed";
 
   const helperSentence = isEvent ? getHelperSentence(event!) : "";
 
@@ -55,7 +58,9 @@ export function DetailSheet({ open, onClose, event, place }: DetailSheetProps) {
   const handleShare = async () => {
     const title = isEvent ? event!.title : place!.name;
     const text = isEvent
-      ? `${event!.title} — ${formatFriendlyDate(event!.date)} at ${event!.startTime}, ${event!.venueName}`
+      ? (nextDate
+          ? `${event!.title} — ${formatFriendlyDate(nextDate)} at ${event!.startTime}, ${event!.venueName}${unconfirmed ? " (date not confirmed with the organiser)" : ""}`
+          : `${event!.title} — ${event!.venueName}, ${event!.city}. Dates not listed: check with the organiser.`)
       : `${place!.name} — ${place!.address}`;
 
     if (navigator.share) {
@@ -76,10 +81,10 @@ export function DetailSheet({ open, onClose, event, place }: DetailSheetProps) {
 
   const handleCalendar = () => {
     if (!isEvent) return;
-    const nextDate = getNextOccurrenceDate(event!);
-    const ics = generateICS({ ...event!, date: nextDate });
+    if (!nextDate) return;
+    const ics = generateICS(event!, nextDate, unconfirmed);
     downloadFile(ics, `${event!.title.replace(/[^a-zA-Z0-9]/g, "-")}.ics`, "text/calendar");
-    toast({ title: "Calendar file downloaded", description: "Open it to add this event to your calendar" });
+    toast({ title: "Calendar file downloaded", description: unconfirmed ? "Date is not confirmed. Check with the organiser." : "Open it to add this event to your calendar" });
   };
 
   return (
@@ -107,10 +112,12 @@ export function DetailSheet({ open, onClose, event, place }: DetailSheetProps) {
             <div className="rounded-xl bg-accent/40 p-3.5 flex flex-col gap-2.5" data-testid="event-key-info">
               <div className="flex items-center gap-2.5 text-sm">
                 <Calendar className="w-4 h-4 text-muted-foreground flex-shrink-0" />
-                <span className="font-medium">{formatFriendlyDate(getNextOccurrenceDate(event!))}</span>
-                <span className="text-muted-foreground">
-                  {event!.startTime}{event!.endTime ? `\u2013${event!.endTime}` : ""}
-                </span>
+                <span className="font-medium" data-testid="detail-date">{summary!.primary}</span>
+                {nextDate && (
+                  <span className="text-muted-foreground">
+                    {event!.startTime}{event!.endTime ? `\u2013${event!.endTime}` : ""}
+                  </span>
+                )}
               </div>
               <div className="flex items-center gap-2.5 text-sm">
                 <MapPin className="w-4 h-4 text-muted-foreground flex-shrink-0" />
@@ -129,25 +136,28 @@ export function DetailSheet({ open, onClose, event, place }: DetailSheetProps) {
 
               </div>
               {event!.recurring && event!.recurrencePattern && (
-                <div className="flex flex-col gap-1">
-                  <div className="flex items-center gap-2 text-sm text-primary">
-                    <RotateCw className="w-4 h-4 flex-shrink-0" />
-                    <span className="font-medium">{event!.recurrencePattern}</span>
-                  </div>
-                  {nextDates.length > 0 && (
-                    <span className="text-xs text-muted-foreground ml-6">
-                      Next: {nextDates.join(" · ")}
-                    </span>
-                  )}
+                <div className="flex items-center gap-2 text-sm text-primary">
+                  <RotateCw className="w-4 h-4 flex-shrink-0" />
+                  <span className="font-medium">{event!.recurrencePattern}</span>
                 </div>
               )}
-              {/* Summer holiday warning */}
-              {isTermTimeEvent(event!.recurrencePattern) && isDuringSummerHolidays() && (
-                <div className="flex items-start gap-2.5 rounded-xl bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-800 px-3.5 py-3">
-                  <span className="text-base mt-0.5">⚠️</span>
+              {sched && sched.state === "dated" && sched.upcoming.length > 1 && (
+                <span className="text-xs text-muted-foreground ml-6" data-testid="detail-upcoming">
+                  Likely dates: {sched.upcoming.map(d => formatDateUK(d)).join(" · ")}
+                </span>
+              )}
+              {sched && (sched.note || sched.state !== "dated") && (
+                <div
+                  className="flex items-start gap-2.5 rounded-xl bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-800 px-3.5 py-3"
+                  data-testid="schedule-warning"
+                >
                   <div className="flex flex-col gap-0.5">
-                    <p className="text-xs font-bold text-amber-800 dark:text-amber-300">May not run during summer</p>
-                    <p className="text-xs text-amber-700 dark:text-amber-400 leading-relaxed">This group usually runs during term time only. Check the organiser's website or social media before visiting.</p>
+                    <p className="text-xs font-bold text-amber-800 dark:text-amber-300">
+                      {sched.state === "dated" ? (sched.status === "confirmed" ? "Confirmed" : "Date not confirmed")
+                        : sched.state === "paused" ? "On a break"
+                        : sched.state === "ended" ? "This session has finished" : "No fixed dates listed"}
+                    </p>
+                    {sched.note && <p className="text-xs text-amber-700 dark:text-amber-400 leading-relaxed">{sched.note}</p>}
                   </div>
                 </div>
               )}
@@ -237,7 +247,7 @@ export function DetailSheet({ open, onClose, event, place }: DetailSheetProps) {
               <span className="text-[10px] font-medium">{isFav ? "Saved" : "Save"}</span>
             </button>
 
-            {isEvent && (
+            {isEvent && nextDate && (
               <button
                 onClick={handleCalendar}
                 className="flex flex-col items-center gap-1 py-2.5 rounded-xl bg-card border border-border hover:bg-accent transition-colors min-h-[60px]"

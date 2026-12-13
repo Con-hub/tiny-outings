@@ -13,7 +13,7 @@ const TABS = [
   { path: "/", label: "Home", icon: Home },
   { path: "/explore", label: "Places", icon: MapPinIcon },
   { path: "/favourites", label: "Saved", icon: Heart },
-  { path: "/profile", label: "Profile", icon: User },
+  { path: "/profile", label: "Settings", icon: User },
 ];
 
 function TabItem({ path, label, icon: Icon }: typeof TABS[0]) {
