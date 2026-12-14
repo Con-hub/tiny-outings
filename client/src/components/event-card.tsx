@@ -8,11 +8,15 @@ interface EventCardProps {
   event: EventView;
   onClick: () => void;
   compact?: boolean;
+  /** Hide the date when a day header above already shows it. */
+  hideDate?: boolean;
 }
 
-export function EventCard({ event, onClick, compact }: EventCardProps) {
+export function EventCard({ event, onClick, compact, hideDate }: EventCardProps) {
   const ageBands: string[] = JSON.parse(event.ageBands);
-  const badge = pickCardBadge(event);
+  // "Free" is shown once, as the price; the top badge is used only for other labels.
+  const rawBadge = pickCardBadge(event);
+  const badge = rawBadge && rawBadge.label !== "Free" ? rawBadge : null;
   const sched = scheduleSummary(event.schedule);
 
   return (
@@ -58,13 +62,15 @@ export function EventCard({ event, onClick, compact }: EventCardProps) {
 
         {/* Meta: date · time · venue · price — single row */}
         <div className="flex items-center gap-2 text-[13px] text-muted-foreground flex-wrap">
-          <span className="inline-flex items-center gap-1">
-            <Calendar className="w-3.5 h-3.5 flex-shrink-0" />
-            {sched.primary}
-          </span>
+          {!(hideDate && event.schedule.state === "dated") && (
+            <span className="inline-flex items-center gap-1">
+              <Calendar className="w-3.5 h-3.5 flex-shrink-0" />
+              {sched.primary}
+            </span>
+          )}
           {event.schedule.state === "dated" && (
             <>
-              <span className="text-border">·</span>
+              {!hideDate && <span className="text-border">·</span>}
               <span className="inline-flex items-center gap-1">
                 <Clock className="w-3.5 h-3.5 flex-shrink-0" />
                 {event.startTime}{event.endTime ? `\u2013${event.endTime}` : ""}

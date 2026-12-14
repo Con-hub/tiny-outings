@@ -2,6 +2,7 @@ import { useState, useMemo } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { apiRequest, queryClient } from "@/lib/queryClient";
 import { EventCard } from "@/components/event-card";
+import { ScrollRow } from "@/components/scroll-row";
 import { PlaceCard } from "@/components/place-card";
 import { FilterBar } from "@/components/filter-bar";
 import { RadiusPicker } from "@/components/radius-picker";
@@ -16,7 +17,11 @@ type QuickFilter = "today" | "thisweek" | "weekend" | "free" | "indoor" | null;
 type AgeBandFilter = "baby" | "toddler" | "preschooler";
 
 export default function HomePage() {
-  const { data: profile } = useQuery<UserProfile>({ queryKey: ["/api/profile"] });
+  const { data: loadedProfile, isError: profileFailed } = useQuery<UserProfile>({ queryKey: ["/api/profile"] });
+  // If preferences can't load, still show events using sensible defaults rather than a blank screen.
+  const profile: UserProfile | undefined = loadedProfile ?? (profileFailed
+    ? { locationCity: "Belfast", locationLat: 54.5973, locationLng: -5.9301, preferredCurrency: "GBP", distanceRadius: 10, ageBands: [], onboardingDone: true } as UserProfile
+    : undefined);
   const [selectedAgeBands, setSelectedAgeBands] = useState<string[]>([]);
   const [selectedCategory, setSelectedCategory] = useState<string | null>(null);
   const [selectedDay, setSelectedDay] = useState<string | null>(null);
@@ -52,7 +57,7 @@ export default function HomePage() {
   if (search) queryParams.set("search", search);
   queryParams.set("sort", sortBy);
 
-  const { data: events, isLoading } = useQuery<EventView[]>({
+  const { data: events, isLoading, isError: eventsFailed, refetch: refetchEvents } = useQuery<EventView[]>({
     queryKey: ["/api/events", `?${queryParams.toString()}`],
     enabled: !!profile,
   });
@@ -131,7 +136,7 @@ export default function HomePage() {
       </p>
 
       {/* Quick filter chips — day/type */}
-      <div className="flex gap-2 overflow-x-auto no-scrollbar" data-testid="quick-filters">
+      <ScrollRow data-testid="quick-filters">
         {([
           { id: "today" as const, label: "Today" },
           { id: "thisweek" as const, label: "This Week" },
@@ -152,10 +157,10 @@ export default function HomePage() {
             {chip.label}
           </button>
         ))}
-      </div>
+      </ScrollRow>
 
       {/* Age band quick chips */}
-      <div className="flex gap-2 overflow-x-auto no-scrollbar -mt-1" data-testid="age-quick-filters">
+      <ScrollRow className="-mt-1" data-testid="age-quick-filters">
         {([
           { id: "baby" as const, label: "👶 Baby", desc: "0–12m" },
           { id: "toddler" as const, label: "🧒 Toddler", desc: "1–3y" },
@@ -174,7 +179,7 @@ export default function HomePage() {
             {chip.label}
           </button>
         ))}
-      </div>
+      </ScrollRow>
 
       {/* Featured section — curated 3-5 items */}
       {showFeatured && (
@@ -218,6 +223,8 @@ export default function HomePage() {
         search={search}
         onSearchChange={setSearch}
         mode="events"
+        hideAgeBands
+        hideDays
       />
 
       {/* Radius picker */}
@@ -272,6 +279,13 @@ export default function HomePage() {
                 </div>
               </div>
             ))}
+          </div>
+        )}
+        {eventsFailed && (
+          <div className="flex flex-col items-center text-center py-12 gap-3" data-testid="error-state-events">
+            <p className="text-sm font-bold text-foreground">Couldn't load events</p>
+            <p className="text-xs text-muted-foreground max-w-[280px]">Check your connection and try again.</p>
+            <Button variant="secondary" size="sm" onClick={() => refetchEvents()} data-testid="retry-events">Try again</Button>
           </div>
         )}
         {events && displayEvents.length === 0 && (
@@ -348,6 +362,7 @@ export default function HomePage() {
                 <EventCard
                   key={event.id}
                   event={event}
+                  hideDate={group.date !== "undated"}
                   onClick={() => setSelectedEvent(event)}
                 />
               ))}
