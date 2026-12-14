@@ -120,7 +120,7 @@ export function FilterBar({
       )}
 
       {/* Categories with icons */}
-      <ScrollRow className="pb-0.5">
+      <div className="flex flex-wrap gap-2" data-testid="category-filters">
         {cats.map(cat => (
           <button
             key={cat.id}
@@ -137,7 +137,7 @@ export function FilterBar({
             {cat.label}
           </button>
         ))}
-      </ScrollRow>
+      </div>
     </div>
   );
 }
