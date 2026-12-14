@@ -7,7 +7,7 @@ import { Toaster } from "@/components/ui/toaster";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { ThemeProvider } from "@/components/theme-provider";
 import { Layout } from "@/components/layout";
-import { Onboarding, localOnboarded } from "@/components/onboarding";
+import { Onboarding } from "@/components/onboarding";
 import HomePage from "@/pages/home";
 import ExplorePage from "@/pages/explore";
 import FavouritesPage from "@/pages/favourites";
@@ -20,7 +20,7 @@ function AppRouter() {
   // server-side (per anonymous visitor) with a local fallback so it never loops.
   const { data: profile, isLoading, isError } = useQuery<UserProfile>({ queryKey: ["/api/profile"] });
   const [dismissed, setDismissed] = useState(false);
-  const shouldShowOnboarding = !isLoading && !isError && !!profile && !profile.onboardingDone && !dismissed && !localOnboarded();
+  const shouldShowOnboarding = !isLoading && !isError && !!profile && !profile.onboardingDone && !dismissed;
 
   return (
     <Layout>

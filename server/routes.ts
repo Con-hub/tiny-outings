@@ -3,14 +3,39 @@ import { createServer, type Server } from "http";
 import { storage } from "./storage";
 import { seedDatabase } from "./seed";
 import { CITIES } from "./cities";
+import { randomBytes } from "crypto";
 import type { PublicPrefs } from "@shared/schema";
 
 const AGE_BANDS = ["baby", "toddler", "preschooler"];
 const isNum = (n: unknown): n is number => typeof n === "number" && Number.isFinite(n);
 const VISITOR_RE = /^[A-Za-z0-9_-]{16,64}$/;
-function visitorId(req: any): string | null {
-  const v = req.get("x-visitor-id");
-  return v && VISITOR_RE.test(v) ? v : null;
+const COOKIE = "__Host-tov";
+function cookieId(req: any): string | null {
+  const raw = req.get("cookie");
+  if (!raw) return null;
+  for (const part of raw.split(";")) {
+    const i = part.indexOf("=");
+    if (i > 0 && part.slice(0, i).trim() === COOKIE) {
+      const v = part.slice(i + 1).trim();
+      return VISITOR_RE.test(v) ? v : null;
+    }
+  }
+  return null;
+}
+/**
+ * Anonymous visitor id: an HttpOnly __Host- cookie issued by the server. If cookies are
+ * unavailable (for example a sandboxed preview frame) the client echoes the id back in an
+ * X-Visitor-Id header held in memory only. Used by personal endpoints only; always private.
+ */
+function visitorId(req: any, res: any): string {
+  res.setHeader("Cache-Control", "private, no-store");
+  const fromCookie = cookieId(req);
+  const hdr = req.get("x-visitor-id");
+  const id = fromCookie || (hdr && VISITOR_RE.test(hdr) ? hdr : randomBytes(16).toString("hex"));
+  if (!fromCookie) res.append("Set-Cookie", `${COOKIE}=${id}; Path=/; Secure; HttpOnly; SameSite=Lax; Max-Age=31536000`);
+  res.setHeader("X-Visitor-Id", id);
+  res.setHeader("Access-Control-Expose-Headers", "X-Visitor-Id");
+  return id;
 }
 /** Test hook: ?now=ISO is honoured only outside production so date boundaries can be tested. */
 function requestNow(req: any): Date {
@@ -38,13 +63,12 @@ export async function registerRoutes(
   // No account, name or date of birth is collected or returned. Legacy shared
   // profile/favourite rows are never read or assigned to visitors.
   app.get("/api/profile", async (req, res) => {
-    const id = visitorId(req);
-    res.json(id ? await storage.getPrefs(id) : await storage.getPrefs("__none__"));
+    const id = visitorId(req, res);
+    res.json(await storage.getPrefs(id));
   });
 
   app.put("/api/profile", async (req, res) => {
-    const id = visitorId(req);
-    if (!id) return res.status(400).json({ message: "Missing visitor id" });
+    const id = visitorId(req, res);
     const body = req.body ?? {};
     const patch: Partial<PublicPrefs> = {};
     if (typeof body.locationCity === "string" && body.locationCity.trim()) patch.locationCity = body.locationCity.trim().slice(0, 60);
@@ -111,7 +135,7 @@ export async function registerRoutes(
 
   // Saved list: private to the visitor
   app.get("/api/favourites", async (req, res) => {
-    const id = visitorId(req);
+    const id = visitorId(req, res);
     if (!id) return res.json([]);
     const now = requestNow(req);
     const saves = await storage.getSaves(id);
@@ -124,8 +148,7 @@ export async function registerRoutes(
   });
 
   app.post("/api/favourites", async (req, res) => {
-    const id = visitorId(req);
-    if (!id) return res.status(400).json({ message: "Missing visitor id" });
+    const id = visitorId(req, res);
     const eventId = Number.isInteger(req.body?.eventId) ? req.body.eventId : undefined;
     const placeId = Number.isInteger(req.body?.placeId) ? req.body.placeId : undefined;
     if (!eventId && !placeId) return res.status(400).json({ message: "eventId or placeId required" });
@@ -133,8 +156,7 @@ export async function registerRoutes(
   });
 
   app.delete("/api/favourites/:id", async (req, res) => {
-    const id = visitorId(req);
-    if (!id) return res.status(400).json({ message: "Missing visitor id" });
+    const id = visitorId(req, res);
     const ok = await storage.removeSave(id, parseInt(req.params.id));
     res.json({ success: ok });
   });

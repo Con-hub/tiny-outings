@@ -112,7 +112,18 @@ test("two visitors have isolated preferences and saved lists; legacy data never 
   assert.ok((await get(`/api/favourites?now=${NOW}`, A))[0].event.schedule);
   await send("DELETE", `/api/favourites/${sa.id}`, A);
   assert.equal((await get("/api/favourites", A)).length, 0);
-  assert.equal((await send("PUT", "/api/profile", undefined, { distanceRadius: 10 })).status, 400);
+  // No id supplied: the server issues an anonymous __Host- cookie (HttpOnly, Secure) and a fresh private profile.
+  const anon = await send("PUT", "/api/profile", undefined, { distanceRadius: 10 });
+  assert.equal(anon.status, 200);
+  const sc = anon.headers.get("set-cookie") || "";
+  assert.match(sc, /^__Host-tov=[A-Za-z0-9_-]{16,64}; Path=\/; Secure; HttpOnly; SameSite=Lax/);
+  assert.match(anon.headers.get("cache-control") || "", /no-store/);
+  // Cookie identity is isolated from the header identities used above and from another cookie.
+  const c1 = sc.split(";")[0];
+  const viaCookie = await (await fetch(base + "/api/profile", { headers: { cookie: c1 } })).json();
+  assert.equal(viaCookie.distanceRadius, 10);
+  const other = await (await fetch(base + "/api/profile", { headers: { cookie: "__Host-tov=zzzzzzzzzzzzzzzzzz" } })).json();
+  assert.notEqual(other.distanceRadius, 10);
 });
 
 test("demo reactions and reviews hidden; real feedback preserved", async () => {
