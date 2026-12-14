@@ -1,5 +1,5 @@
 import { QueryClient, QueryFunction } from "@tanstack/react-query";
-import { getVisitorId } from "./visitor";
+import { visitorHeaders, rememberVisitor } from "./visitor";
 
 const API_BASE = "__PORT_5000__".startsWith("__") ? "" : "__PORT_5000__";
 
@@ -17,11 +17,13 @@ export async function apiRequest(
 ): Promise<Response> {
   const res = await fetch(`${API_BASE}${url}`, {
     method,
-    headers: { "X-Visitor-Id": getVisitorId(), ...(data ? { "Content-Type": "application/json" } : {}) },
+    credentials: "include",
+    headers: { ...visitorHeaders(), ...(data ? { "Content-Type": "application/json" } : {}) },
     body: data ? JSON.stringify(data) : undefined,
     keepalive: true, // lets a save finish even if the page is reloaded straight after
   });
 
+  rememberVisitor(res);
   await throwIfResNotOk(res);
   return res;
 }
@@ -32,7 +34,8 @@ export const getQueryFn: <T>(options: {
 }) => QueryFunction<T> =
   ({ on401: unauthorizedBehavior }) =>
   async ({ queryKey }) => {
-    const res = await fetch(`${API_BASE}${queryKey.join("/")}`, { headers: { "X-Visitor-Id": getVisitorId() } });
+    const res = await fetch(`${API_BASE}${queryKey.join("/")}`, { credentials: "include", headers: visitorHeaders() });
+    rememberVisitor(res);
 
     if (unauthorizedBehavior === "returnNull" && res.status === 401) {
       return null;

@@ -21,14 +21,6 @@ export const AGE_BANDS = [
   { id: "preschooler", label: "Pre-schooler", range: "3–5 years", emoji: "🎒" },
 ];
 
-// Local fallback flag so the screen can never re-appear in this browser even if the
-// server is briefly unreachable. Holds no personal data.
-const FLAG = "tiny-outings.onboarded";
-export function localOnboarded(): boolean {
-  try { return window.localStorage.getItem(FLAG) === "1"; } catch { return false; }
-}
-function setLocalOnboarded() { try { window.localStorage.setItem(FLAG, "1"); } catch {} }
-
 interface OnboardingProps {
   profile: UserProfile;
   onComplete: () => void;
@@ -51,12 +43,11 @@ export function Onboarding({ profile, onComplete }: OnboardingProps) {
       if (bands.length) updates.ageBands = bands;
     }
     // Close immediately and optimistically, so skipping can never hang or loop.
-    setLocalOnboarded();
     queryClient.setQueryData(["/api/profile"], { ...profile, ...updates });
     onComplete();
     try {
       await apiRequest("PUT", "/api/profile", updates);
-    } catch { /* local flag already prevents a repeat; Settings can be used later */ }
+    } catch { /* the screen is already closed for this session; Settings can be used later */ }
     queryClient.invalidateQueries({ queryKey: ["/api/profile"] });
     queryClient.invalidateQueries({ queryKey: ["/api/events"] });
     queryClient.invalidateQueries({ queryKey: ["/api/featured"] });

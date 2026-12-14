@@ -1,28 +1,15 @@
-// Anonymous visitor token. Random, generated in this browser, never tied to a name,
-// email or account. Stored only in this browser's own storage when available;
-// otherwise it lives in memory for the session (preferences then won't persist).
-const KEY = "tiny-outings.visitor";
+// The anonymous visitor id is issued by the server as an HttpOnly cookie, which the browser
+// sends automatically. Nothing is written to browser storage. If cookies are unavailable
+// (e.g. a sandboxed preview frame) the id the server returns is held in memory and echoed
+// back, so preferences work for the session but won't survive a reload.
 let memory: string | null = null;
 
-function randomId(): string {
-  const c: Crypto | undefined = (globalThis as any).crypto;
-  if (c?.randomUUID) return c.randomUUID();
-  const bytes = new Uint8Array(16);
-  if (c?.getRandomValues) c.getRandomValues(bytes); else for (let i = 0; i < 16; i++) bytes[i] = Math.floor(Math.random() * 256);
-  return Array.from(bytes, b => b.toString(16).padStart(2, "0")).join("");
+export function visitorHeaders(): Record<string, string> {
+  return memory ? { "X-Visitor-Id": memory } : {};
 }
 
-export function getVisitorId(): string {
-  if (memory) return memory;
-  try {
-    const stored = window.localStorage.getItem(KEY);
-    if (stored && /^[A-Za-z0-9_-]{16,64}$/.test(stored)) { memory = stored; return stored; }
-    const id = randomId();
-    window.localStorage.setItem(KEY, id);
-    memory = id;
-    return id;
-  } catch {
-    memory = randomId();
-    return memory;
-  }
+export function rememberVisitor(res: Response) {
+  if (memory) return; // first id wins
+  const id = res.headers.get("X-Visitor-Id");
+  if (id && /^[A-Za-z0-9_-]{16,64}$/.test(id)) memory = id;
 }

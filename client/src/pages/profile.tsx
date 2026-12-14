@@ -94,7 +94,7 @@ export default function ProfilePage() {
           })}
         </div>
         <p className="text-[11px] text-muted-foreground mt-3">
-          Saved privately in this browser's anonymous profile. No account, name or date of birth is needed.
+          Saved on our server against a random anonymous ID kept in a cookie in this browser. No account, name or date of birth is needed. Clearing cookies starts you afresh.
         </p>
       </Card>
 
