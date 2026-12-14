@@ -2,6 +2,7 @@ import { cn } from "@/lib/utils";
 import { Search, X } from "lucide-react";
 import { AGE_BANDS, CATEGORIES, PLACE_CATEGORIES, DAY_FILTERS } from "@/lib/constants";
 import { CategoryIcon } from "./category-icon";
+import { ScrollRow } from "./scroll-row";
 
 interface FilterBarProps {
   selectedAgeBands: string[];
@@ -15,6 +16,9 @@ interface FilterBarProps {
   search: string;
   onSearchChange: (v: string) => void;
   mode?: "events" | "places";
+  /** Hide rows that another control on the page already provides. */
+  hideAgeBands?: boolean;
+  hideDays?: boolean;
 }
 
 const BAND_ACTIVE_STYLES: Record<string, string> = {
@@ -30,6 +34,7 @@ export function FilterBar({
   freeOnly, onToggleFree,
   search, onSearchChange,
   mode = "events",
+  hideAgeBands, hideDays,
 }: FilterBarProps) {
   const cats = mode === "events" ? CATEGORIES : PLACE_CATEGORIES;
 
@@ -58,7 +63,7 @@ export function FilterBar({
       </div>
 
       {/* Age bands */}
-      <div className="flex gap-2 overflow-x-auto no-scrollbar pb-0.5">
+      {!hideAgeBands && <ScrollRow className="pb-0.5">
         {AGE_BANDS.map(band => {
           const active = selectedAgeBands.includes(band.id);
           return (
@@ -77,11 +82,11 @@ export function FilterBar({
             </button>
           );
         })}
-      </div>
+      </ScrollRow>}
 
       {/* Day filter (events only) */}
-      {mode === "events" && onSelectDay && (
-        <div className="flex gap-2 overflow-x-auto no-scrollbar pb-0.5">
+      {mode === "events" && onSelectDay && !hideDays && (
+        <ScrollRow className="pb-0.5">
           {DAY_FILTERS.map(day => (
             <button
               key={day.id}
@@ -111,11 +116,11 @@ export function FilterBar({
               Free only
             </button>
           )}
-        </div>
+        </ScrollRow>
       )}
 
       {/* Categories with icons */}
-      <div className="flex gap-2 overflow-x-auto no-scrollbar pb-0.5">
+      <ScrollRow className="pb-0.5">
         {cats.map(cat => (
           <button
             key={cat.id}
@@ -132,7 +137,7 @@ export function FilterBar({
             {cat.label}
           </button>
         ))}
-      </div>
+      </ScrollRow>
     </div>
   );
 }
