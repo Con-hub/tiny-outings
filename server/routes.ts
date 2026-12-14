@@ -25,16 +25,16 @@ function cookieId(req: any): string | null {
 /**
  * Anonymous visitor id: an HttpOnly __Host- cookie issued by the server. If cookies are
  * unavailable (for example a sandboxed preview frame) the client echoes the id back in an
- * X-Visitor-Id header held in memory only. Used by personal endpoints only; always private.
+ * X-Tiny-Visitor header held in memory only. Used by personal endpoints only; always private.
  */
 function visitorId(req: any, res: any): string {
   res.setHeader("Cache-Control", "private, no-store");
   const fromCookie = cookieId(req);
-  const hdr = req.get("x-visitor-id");
+  const hdr = req.get("x-tiny-visitor");
   const id = fromCookie || (hdr && VISITOR_RE.test(hdr) ? hdr : randomBytes(16).toString("hex"));
   if (!fromCookie) res.append("Set-Cookie", `${COOKIE}=${id}; Path=/; Secure; HttpOnly; SameSite=Lax; Max-Age=31536000`);
-  res.setHeader("X-Visitor-Id", id);
-  res.setHeader("Access-Control-Expose-Headers", "X-Visitor-Id");
+  res.setHeader("X-Tiny-Visitor", id);
+  res.setHeader("Access-Control-Expose-Headers", "X-Tiny-Visitor");
   return id;
 }
 /** Test hook: ?now=ISO is honoured only outside production so date boundaries can be tested. */
@@ -59,7 +59,7 @@ export async function registerRoutes(
   });
 
   // ── Anonymous visitor preferences ──
-  // The client keeps a random token in its own browser and sends it as X-Visitor-Id.
+  // The client keeps a random token in its own browser and sends it as X-Tiny-Visitor.
   // No account, name or date of birth is collected or returned. Legacy shared
   // profile/favourite rows are never read or assigned to visitors.
   app.get("/api/profile", async (req, res) => {

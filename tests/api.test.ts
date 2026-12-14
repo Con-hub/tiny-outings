@@ -12,9 +12,9 @@ const base = `http://127.0.0.1:${PORT}`;
 const NOW = "2026-12-12T09:00:00Z"; // Saturday
 let proc: ChildProcess; let dbPath: string;
 const A = "visitor-aaaaaaaaaaaaaaaa", B = "visitor-bbbbbbbbbbbbbbbb";
-const get = (path: string, vid?: string) => fetch(base + path, { headers: vid ? { "X-Visitor-Id": vid } : {} }).then(r => r.json());
+const get = (path: string, vid?: string) => fetch(base + path, { headers: vid ? { "X-Tiny-Visitor": vid } : {} }).then(r => r.json());
 const send = (method: string, path: string, vid: string | undefined, body?: any) =>
-  fetch(base + path, { method, headers: { "Content-Type": "application/json", ...(vid ? { "X-Visitor-Id": vid } : {}) }, body: body ? JSON.stringify(body) : undefined });
+  fetch(base + path, { method, headers: { "Content-Type": "application/json", ...(vid ? { "X-Tiny-Visitor": vid } : {}) }, body: body ? JSON.stringify(body) : undefined });
 const ev = (q = "") => get(`/api/events?now=${NOW}&radius=50&lat=54.5973&lng=-5.9301${q}`);
 
 before(async () => {

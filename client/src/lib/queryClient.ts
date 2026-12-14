@@ -17,7 +17,8 @@ export async function apiRequest(
 ): Promise<Response> {
   const res = await fetch(`${API_BASE}${url}`, {
     method,
-    credentials: "include",
+    // No credentials mode: the published site is same-origin (cookie sent automatically); a
+    // cross-origin preview would otherwise fail CORS. The in-memory id header covers that case.
     headers: { ...visitorHeaders(), ...(data ? { "Content-Type": "application/json" } : {}) },
     body: data ? JSON.stringify(data) : undefined,
     keepalive: true, // lets a save finish even if the page is reloaded straight after
@@ -34,7 +35,7 @@ export const getQueryFn: <T>(options: {
 }) => QueryFunction<T> =
   ({ on401: unauthorizedBehavior }) =>
   async ({ queryKey }) => {
-    const res = await fetch(`${API_BASE}${queryKey.join("/")}`, { credentials: "include", headers: visitorHeaders() });
+    const res = await fetch(`${API_BASE}${queryKey.join("/")}`, { headers: visitorHeaders() });
     rememberVisitor(res);
 
     if (unauthorizedBehavior === "returnNull" && res.status === 401) {
