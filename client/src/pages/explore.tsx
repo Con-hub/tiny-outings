@@ -11,9 +11,14 @@ import { DISTANCE_OPTIONS } from "@/lib/constants";
 import { apiRequest, queryClient } from "@/lib/queryClient";
 import type { Place, UserProfile } from "@shared/schema";
 
+const sameBands = (a: string[], b: string[]) => a.length === b.length && a.every(x => b.includes(x));
+
 export default function ExplorePage() {
-  const { data: profile } = useQuery<UserProfile>({ queryKey: ["/api/profile"] });
-  const [selectedAgeBands, setSelectedAgeBands] = useState<string[]>([]);
+  const { data: loadedProfile, isError: profileFailed } = useQuery<UserProfile>({ queryKey: ["/api/profile"] });
+  const profile: UserProfile | undefined = loadedProfile ?? (profileFailed
+    ? { locationCity: "Belfast", locationLat: 54.5973, locationLng: -5.9301, preferredCurrency: "GBP", distanceRadius: 10, ageBands: [], onboardingDone: true } as UserProfile
+    : undefined);
+  const [overrideBands, setOverrideBands] = useState<string[] | null>(null);
   const [selectedCategory, setSelectedCategory] = useState<string | null>(null);
   const [search, setSearch] = useState("");
   const [selectedPlace, setSelectedPlace] = useState<(Place & { distance?: number }) | null>(null);
@@ -24,27 +29,31 @@ export default function ExplorePage() {
     queryParams.set("lng", String(profile.locationLng));
     queryParams.set("radius", String(profile.distanceRadius));
   }
-  // Saved age preference applies unless the visitor picks something explicit.
-  const effectiveBands = selectedAgeBands.length > 0 ? selectedAgeBands : (profile?.ageBands ?? []);
+  // Saved age preference applies by default and is shown highlighted;
+  // tapping chips overrides it for this view, including clearing to all ages.
+  const prefBands = profile?.ageBands ?? [];
+  const effectiveBands = overrideBands ?? prefBands;
   if (effectiveBands.length > 0) queryParams.set("ageBands", effectiveBands.join(","));
   if (selectedCategory) queryParams.set("category", selectedCategory);
   if (search) queryParams.set("search", search);
 
-  const { data: places, isLoading } = useQuery<(Place & { distance?: number })[]>({
+  const { data: places, isLoading, isError: placesFailed, refetch: refetchPlaces } = useQuery<(Place & { distance?: number })[]>({
     queryKey: ["/api/places", `?${queryParams.toString()}`],
     enabled: !!profile,
   });
 
   const toggleAgeBand = (id: string) => {
-    setSelectedAgeBands(prev =>
-      prev.includes(id) ? prev.filter(b => b !== id) : [...prev, id]
-    );
+    setOverrideBands(prev => {
+      const base = prev ?? prefBands;
+      const next = base.includes(id) ? base.filter(b => b !== id) : [...base, id];
+      return sameBands(next, prefBands) ? null : next;
+    });
   };
 
   return (
     <div className="flex flex-col gap-5 px-4 py-5">
       <FilterBar
-        selectedAgeBands={selectedAgeBands}
+        selectedAgeBands={effectiveBands}
         onToggleAgeBand={toggleAgeBand}
         selectedCategory={selectedCategory}
         onSelectCategory={setSelectedCategory}
@@ -67,6 +76,13 @@ export default function ExplorePage() {
             ))}
           </div>
         )}
+        {placesFailed && (
+          <div className="flex flex-col items-center text-center py-12 gap-3" data-testid="error-state-places">
+            <p className="text-sm font-bold text-foreground">Couldn't load places</p>
+            <p className="text-xs text-muted-foreground max-w-[280px]">Check your connection and try again.</p>
+            <Button variant="secondary" size="sm" onClick={() => refetchPlaces()} data-testid="retry-places">Try again</Button>
+          </div>
+        )}
         {places && places.length === 0 && (
           <div className="flex flex-col items-center text-center py-16 gap-4" data-testid="empty-state-places">
             <div className="w-16 h-16 rounded-full bg-accent flex items-center justify-center">
@@ -79,8 +95,13 @@ export default function ExplorePage() {
               <p className="text-xs text-muted-foreground leading-relaxed">
                 {(profile?.distanceRadius || 5) < 50
                   ? "You might be in a more rural area. Try widening your search radius to find places further afield."
-                  : "Try clearing some filters. There are lovely spots waiting to be explored!"}
+                  : "Try clearing some filters. There are lovely spots waiting to be explored."}
               </p>
+              {effectiveBands.length > 0 && (
+                <Button variant="secondary" size="sm" className="mt-2 mx-auto" onClick={() => setOverrideBands(prefBands.length === 0 ? null : [])} data-testid="clear-age-filter-places">
+                  Clear age filter
+                </Button>
+              )}
               {(profile?.distanceRadius || 5) < 50 && (
                 <Button
                   variant="secondary"

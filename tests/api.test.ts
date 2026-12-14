@@ -92,12 +92,13 @@ test("two visitors have isolated preferences and saved lists; legacy data never 
   const pa0 = await get("/api/profile", A);
   assert.equal(pa0.locationCity, "Belfast");               // not the legacy 'Cork' profile
   assert.equal(pa0.onboardingDone, false);
-  assert.deepEqual(Object.keys(pa0).sort(), ["ageBands", "distanceRadius", "locationCity", "locationLat", "locationLng", "onboardingDone", "preferredCurrency"]);
+  assert.deepEqual(Object.keys(pa0).sort(), ["ageBands", "distanceRadius", "locationCity", "locationLat", "locationLng", "onboardingDone", "preferredCurrency", "theme"]);
+  assert.equal(pa0.theme, null);
   assert.deepEqual(await get("/api/favourites", A), []);   // not legacy favourite #1
-  await send("PUT", "/api/profile", A, { locationCity: "Dublin", locationLat: 53.35, locationLng: -6.26, preferredCurrency: "EUR", ageBands: ["baby", "toddler", "bogus"], onboardingDone: true, childName: "X", childDob: "2026-01-01" });
+  await send("PUT", "/api/profile", A, { locationCity: "Dublin", locationLat: 53.35, locationLng: -6.26, preferredCurrency: "EUR", ageBands: ["baby", "toddler", "bogus"], onboardingDone: true, theme: "dark", childName: "X", childDob: "2026-01-01" });
   const pa = await get("/api/profile", A), pb = await get("/api/profile", B);
-  assert.equal(pa.locationCity, "Dublin"); assert.deepEqual(pa.ageBands, ["baby", "toddler"]); assert.equal(pa.onboardingDone, true);
-  assert.equal(pb.locationCity, "Belfast"); assert.deepEqual(pb.ageBands, []); assert.equal(pb.onboardingDone, false);
+  assert.equal(pa.locationCity, "Dublin"); assert.deepEqual(pa.ageBands, ["baby", "toddler"]); assert.equal(pa.onboardingDone, true); assert.equal(pa.theme, "dark");
+  assert.equal(pb.locationCity, "Belfast"); assert.deepEqual(pb.ageBands, []); assert.equal(pb.onboardingDone, false); assert.equal(pb.theme, null);
   assert.equal(JSON.stringify(pa).includes("childName"), false);
   const db = new Database(dbPath, { readonly: true });
   assert.equal((db.prepare("PRAGMA table_info(visitor_prefs)").all() as any[]).some(c => /name|dob/.test(c.name)), false);

@@ -78,6 +78,7 @@ export async function registerRoutes(
     if (isNum(body.distanceRadius) && body.distanceRadius >= 1 && body.distanceRadius <= 200) patch.distanceRadius = Math.round(body.distanceRadius);
     if (Array.isArray(body.ageBands)) patch.ageBands = Array.from(new Set(body.ageBands.filter((b: any) => AGE_BANDS.includes(b))));
     if (typeof body.onboardingDone === "boolean") patch.onboardingDone = body.onboardingDone;
+    if (body.theme === "light" || body.theme === "dark" || body.theme === null) patch.theme = body.theme;
     res.json(await storage.updatePrefs(id, patch));
   });
 

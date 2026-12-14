@@ -29,13 +29,24 @@ export async function apiRequest(
   return res;
 }
 
+function buildQueryUrl(queryKey: readonly unknown[]): string {
+  let path = "";
+  for (const part of queryKey) {
+    const s = String(part);
+    if (!path) path = s;
+    else if (s.startsWith("?")) path += s;
+    else path += "/" + s.replace(/^\/+/, "");
+  }
+  return path;
+}
+
 type UnauthorizedBehavior = "returnNull" | "throw";
 export const getQueryFn: <T>(options: {
   on401: UnauthorizedBehavior;
 }) => QueryFunction<T> =
   ({ on401: unauthorizedBehavior }) =>
   async ({ queryKey }) => {
-    const res = await fetch(`${API_BASE}${queryKey.join("/")}`, { headers: visitorHeaders() });
+    const res = await fetch(`${API_BASE}${buildQueryUrl(queryKey)}`, { headers: visitorHeaders() });
     rememberVisitor(res);
 
     if (unauthorizedBehavior === "returnNull" && res.status === 401) {

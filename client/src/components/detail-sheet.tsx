@@ -1,4 +1,4 @@
-import { Sheet, SheetContent, SheetHeader, SheetTitle } from "@/components/ui/sheet";
+import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 import { Button } from "@/components/ui/button";
 import { AgeBandBadge } from "./age-band-badge";
 import { FeatureBadge } from "./feature-badge";
@@ -9,7 +9,7 @@ import { apiRequest } from "@/lib/queryClient";
 import { queryClient } from "@/lib/queryClient";
 import { useQuery } from "@tanstack/react-query";
 import { useToast } from "@/hooks/use-toast";
-import type { EventView, Place } from "@shared/schema";
+import type { EventView, Place, UserProfile } from "@shared/schema";
 
 interface DetailSheetProps {
   open: boolean;
@@ -20,6 +20,7 @@ interface DetailSheetProps {
 
 export function DetailSheet({ open, onClose, event, place }: DetailSheetProps) {
   const { data: favourites } = useQuery<any[]>({ queryKey: ["/api/favourites"] });
+  const { data: profile } = useQuery<UserProfile>({ queryKey: ["/api/profile"] });
   const { toast } = useToast();
   const item = event || place;
   if (!item) return null;
@@ -116,9 +117,9 @@ export function DetailSheet({ open, onClose, event, place }: DetailSheetProps) {
           <SheetTitle className="text-lg font-extrabold leading-tight pr-8">
             {isEvent ? event!.title : place!.name}
           </SheetTitle>
-          <span className="text-xs text-muted-foreground font-medium">
+          <SheetDescription className="text-xs text-muted-foreground font-medium">
             {getCategoryLabel(isEvent ? event!.category : place!.category)}
-          </span>
+          </SheetDescription>
         </SheetHeader>
 
         <div className="flex flex-col gap-4 mt-3">
@@ -153,7 +154,7 @@ export function DetailSheet({ open, onClose, event, place }: DetailSheetProps) {
               )}
               <div className="flex items-center gap-2.5 text-sm">
                 <span className={`font-bold text-base ${event!.isFree ? "text-primary" : ""}`}>
-                  {formatCost(event!.cost, event!.currency, event!.isFree)}
+                  {formatCost(event!.cost, event!.currency, event!.isFree, profile?.preferredCurrency)}
                 </span>
 
               </div>
@@ -230,7 +231,7 @@ export function DetailSheet({ open, onClose, event, place }: DetailSheetProps) {
           )}
 
           {/* Action buttons — map / site / save / calendar / share */}
-          <div className="grid grid-cols-5 gap-2 pt-1" data-testid="action-buttons">
+          <div className="grid grid-flow-col auto-cols-fr gap-2 pt-1" data-testid="action-buttons">
             <button
               onClick={() => window.open(mapsUrl, "_blank")}
               className="flex flex-col items-center gap-1 py-2.5 rounded-xl bg-card border border-border hover:bg-accent transition-colors min-h-[60px]"

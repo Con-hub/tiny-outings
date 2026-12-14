@@ -71,10 +71,19 @@ export function formatDistance(miles: number): string {
   return `${Math.round(miles)} mi`;
 }
 
-export function formatCost(cost: number, currency: string, isFree: boolean): string {
+export function formatCost(cost: number, currency: string, isFree: boolean, preferredCurrency?: string): string {
   if (isFree) return "Free";
-  const symbol = currency === "EUR" ? "\u20ac" : "\u00a3";
-  return `${symbol}${cost.toFixed(cost % 1 === 0 ? 0 : 2)}`;
+  const fmt = (val: number, cur: string) => {
+    const sym = cur === "EUR" ? "\u20ac" : "\u00a3";
+    return `${sym}${val.toFixed(val % 1 === 0 ? 0 : 2)}`;
+  };
+  const base = fmt(cost, currency);
+  if (preferredCurrency && preferredCurrency !== currency && (preferredCurrency === "GBP" || preferredCurrency === "EUR")) {
+    const rate = currency === "GBP" && preferredCurrency === "EUR" ? 1.18 : 0.85;
+    const approx = Math.round(cost * rate * 2) / 2;
+    return `${base} (~${fmt(approx, preferredCurrency)})`;
+  }
+  return base;
 }
 
 // ── Dates ──────────────────────────────────────────────────────────────────
@@ -138,11 +147,9 @@ export function downloadFile(content: string, filename: string, type: string) {
   URL.revokeObjectURL(url);
 }
 
-/** Pick the single best badge for an event card */
+/** Pick the single best badge for an event card ("Free" is shown in the price slot). */
 export function pickCardBadge(event: { isFree: boolean; category: string; childFeatures: string }): { label: string; className: string } | null {
   const features: string[] = JSON.parse(event.childFeatures);
-  // Priority order: Free, Indoor (by category), Baby-friendly, Buggy-friendly
-  if (event.isFree) return { label: "Free", className: "bg-primary/10 text-primary" };
   const indoorCats = ["classes", "community", "arts", "music", "storytime", "indoor"];
   if (indoorCats.includes(event.category)) return { label: "Indoor", className: "bg-blue-50 text-blue-700 dark:bg-blue-900/30 dark:text-blue-300" };
   if (features.includes("buggy-friendly")) return { label: "Buggy friendly", className: "bg-accent text-accent-foreground" };

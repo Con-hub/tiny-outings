@@ -1,8 +1,9 @@
 import { Card } from "@/components/ui/card";
+import { useQuery } from "@tanstack/react-query";
 import { AgeBandBadge } from "./age-band-badge";
 import { MapPin, Clock, Calendar } from "lucide-react";
 import { formatCost, pickCardBadge, scheduleSummary } from "@/lib/constants";
-import type { EventView } from "@shared/schema";
+import type { EventView, UserProfile } from "@shared/schema";
 
 interface EventCardProps {
   event: EventView;
@@ -13,10 +14,9 @@ interface EventCardProps {
 }
 
 export function EventCard({ event, onClick, compact, hideDate }: EventCardProps) {
+  const { data: profile } = useQuery<UserProfile>({ queryKey: ["/api/profile"] });
   const ageBands: string[] = JSON.parse(event.ageBands);
-  // "Free" is shown once, as the price; the top badge is used only for other labels.
-  const rawBadge = pickCardBadge(event);
-  const badge = rawBadge && rawBadge.label !== "Free" ? rawBadge : null;
+  const badge = pickCardBadge(event);
   const sched = scheduleSummary(event.schedule);
 
   return (
@@ -36,7 +36,7 @@ export function EventCard({ event, onClick, compact, hideDate }: EventCardProps)
               {badge.label}
             </span>
           )}
-          {event.isFeatured && !badge?.label.includes("Free") && (
+          {event.isFeatured && (
             <span className="px-2 py-0.5 rounded-full bg-primary/10 text-primary text-[10px] font-semibold" data-testid="badge-promoted">
               Promoted
             </span>
@@ -90,11 +90,11 @@ export function EventCard({ event, onClick, compact, hideDate }: EventCardProps)
             className={`text-[11px] font-medium truncate ${sched.warn ? "text-amber-700 dark:text-amber-400" : "text-primary"}`}
             data-testid={`schedule-note-${event.id}`}
           >
-            {event.schedule.state === "dated" && event.recurring ? event.schedule.label + (sched.warn ? " · not confirmed" : "")
+            {event.schedule.state === "dated" && event.recurring ? event.schedule.label + (sched.warn ? " · not confirmed" : " · confirmed")
               : sched.secondary}
           </span>
-          <span className={`text-sm font-bold ml-auto ${event.isFree ? "text-primary" : ""}`}>
-            {formatCost(event.cost, event.currency, event.isFree)}
+          <span className={`text-sm font-bold ml-auto whitespace-nowrap ${event.isFree ? "text-primary" : ""}`}>
+            {formatCost(event.cost, event.currency, event.isFree, profile?.preferredCurrency)}
           </span>
         </div>
       </div>
