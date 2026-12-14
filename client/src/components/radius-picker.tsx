@@ -26,7 +26,7 @@ export function RadiusPicker({ profile }: RadiusPickerProps) {
         <MapPin className="w-3.5 h-3.5" />
         <span>Within</span>
       </div>
-      <div className="flex gap-1.5 overflow-x-auto no-scrollbar">
+      <div className="flex flex-wrap gap-1.5 min-w-0">
         {DISTANCE_OPTIONS.map(d => (
           <button
             key={d}
