@@ -3,7 +3,8 @@ import { useQuery } from "@tanstack/react-query";
 import { apiRequest, queryClient } from "@/lib/queryClient";
 import { DetailSheet } from "@/components/detail-sheet";
 import { Skeleton } from "@/components/ui/skeleton";
-import { Heart, MapPin, Calendar, Clock, X, Sparkles } from "lucide-react";
+import { Button } from "@/components/ui/button";
+import { MapPin, Calendar, Clock, X, Sparkles } from "lucide-react";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { scheduleSummary } from "@/lib/constants";
 import type { EventView, Place } from "@shared/schema";
@@ -17,7 +18,7 @@ interface EnrichedFav {
 }
 
 export default function FavouritesPage() {
-  const { data: favourites, isLoading } = useQuery<EnrichedFav[]>({
+  const { data: favourites, isLoading, isError, refetch } = useQuery<EnrichedFav[]>({
     queryKey: ["/api/favourites"],
   });
   const [selectedEvent, setSelectedEvent] = useState<EventView | null>(null);
@@ -61,7 +62,14 @@ export default function FavouritesPage() {
               ))}
             </div>
           )}
-          {savedEvents.length === 0 && !isLoading && (
+          {isError && (
+            <div className="flex flex-col items-center text-center py-12 gap-3" data-testid="error-state-favourites">
+              <p className="text-sm font-bold text-foreground">Couldn't load saved items</p>
+              <p className="text-xs text-muted-foreground max-w-[280px]">Check your connection and try again.</p>
+              <Button variant="secondary" size="sm" onClick={() => refetch()} data-testid="retry-favourites">Try again</Button>
+            </div>
+          )}
+          {savedEvents.length === 0 && !isLoading && !isError && (
             <EmptyState
               icon={<Sparkles className="w-6 h-6 text-muted-foreground/60" />}
               title="No saved events yet"
@@ -72,13 +80,16 @@ export default function FavouritesPage() {
             {savedEvents.map(fav => {
               const ev = fav.event!;
               return (
-                <button
+                <div
                   key={fav.id}
-                  onClick={() => setSelectedEvent(ev)}
-                  className="flex items-center gap-3 p-3 rounded-xl border border-border bg-card hover:bg-accent/30 transition-colors text-left w-full"
+                  className="flex items-center gap-2 p-2 pl-3 rounded-xl border border-border bg-card hover:bg-accent/30 transition-colors w-full"
                   data-testid={`saved-event-${ev.id}`}
                 >
-                  <div className="flex-1 min-w-0">
+                  <button
+                    type="button"
+                    onClick={() => setSelectedEvent(ev)}
+                    className="flex-1 min-w-0 text-left py-1"
+                  >
                     <h3 className="text-sm font-semibold truncate">{ev.title}</h3>
                     <div className="flex items-center gap-2 mt-1 text-xs text-muted-foreground">
                       <span className="inline-flex items-center gap-1">
@@ -96,8 +107,9 @@ export default function FavouritesPage() {
                         {ev.city}
                       </span>
                     </div>
-                  </div>
+                  </button>
                   <button
+                    type="button"
                     onClick={(e) => handleRemove(fav.id, e)}
                     className="flex-shrink-0 w-8 h-8 rounded-full flex items-center justify-center hover:bg-destructive/10 transition-colors"
                     aria-label="Remove from saved"
@@ -105,7 +117,7 @@ export default function FavouritesPage() {
                   >
                     <X className="w-4 h-4 text-muted-foreground" />
                   </button>
-                </button>
+                </div>
               );
             })}
           </div>
@@ -125,7 +137,14 @@ export default function FavouritesPage() {
               ))}
             </div>
           )}
-          {savedPlaces.length === 0 && !isLoading && (
+          {isError && (
+            <div className="flex flex-col items-center text-center py-12 gap-3" data-testid="error-state-favourites-places">
+              <p className="text-sm font-bold text-foreground">Couldn't load saved items</p>
+              <p className="text-xs text-muted-foreground max-w-[280px]">Check your connection and try again.</p>
+              <Button variant="secondary" size="sm" onClick={() => refetch()}>Try again</Button>
+            </div>
+          )}
+          {savedPlaces.length === 0 && !isLoading && !isError && (
             <EmptyState
               icon={<MapPin className="w-6 h-6 text-muted-foreground/60" />}
               title="No saved places yet"
@@ -136,13 +155,16 @@ export default function FavouritesPage() {
             {savedPlaces.map(fav => {
               const pl = fav.place!;
               return (
-                <button
+                <div
                   key={fav.id}
-                  onClick={() => setSelectedPlace(pl)}
-                  className="flex items-center gap-3 p-3 rounded-xl border border-border bg-card hover:bg-accent/30 transition-colors text-left w-full"
+                  className="flex items-center gap-2 p-2 pl-3 rounded-xl border border-border bg-card hover:bg-accent/30 transition-colors w-full"
                   data-testid={`saved-place-${pl.id}`}
                 >
-                  <div className="flex-1 min-w-0">
+                  <button
+                    type="button"
+                    onClick={() => setSelectedPlace(pl)}
+                    className="flex-1 min-w-0 text-left py-1"
+                  >
                     <h3 className="text-sm font-semibold truncate">{pl.name}</h3>
                     <div className="flex items-center gap-2 mt-1 text-xs text-muted-foreground">
                       <span className="inline-flex items-center gap-1 truncate">
@@ -150,8 +172,9 @@ export default function FavouritesPage() {
                         {pl.city}
                       </span>
                     </div>
-                  </div>
+                  </button>
                   <button
+                    type="button"
                     onClick={(e) => handleRemove(fav.id, e)}
                     className="flex-shrink-0 w-8 h-8 rounded-full flex items-center justify-center hover:bg-destructive/10 transition-colors"
                     aria-label="Remove from saved"
@@ -159,7 +182,7 @@ export default function FavouritesPage() {
                   >
                     <X className="w-4 h-4 text-muted-foreground" />
                   </button>
-                </button>
+                </div>
               );
             })}
           </div>

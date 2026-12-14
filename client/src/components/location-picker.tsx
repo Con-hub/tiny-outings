@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { Sheet, SheetContent, SheetHeader, SheetTitle } from "@/components/ui/sheet";
+import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 import { MapPin, Search } from "lucide-react";
 import { useQuery } from "@tanstack/react-query";
 
@@ -56,7 +56,7 @@ export function LocationPicker({ open, onClose, onSelect }: LocationPickerProps)
       <SheetContent side="bottom" className="max-h-[75vh] rounded-t-2xl pb-8">
         <SheetHeader className="text-left pb-3">
           <SheetTitle className="text-lg font-extrabold">Choose your location</SheetTitle>
-          <p className="text-xs text-muted-foreground">Pick the town nearest to you</p>
+          <SheetDescription className="text-xs text-muted-foreground">Pick the town nearest to you</SheetDescription>
         </SheetHeader>
 
         <div className="relative mb-4">

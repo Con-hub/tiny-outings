@@ -106,6 +106,7 @@ sqlite.exec(`
     distance_radius INTEGER NOT NULL DEFAULT 5,
     age_bands TEXT NOT NULL DEFAULT '[]',
     onboarding_done INTEGER NOT NULL DEFAULT 0,
+    theme TEXT,
     updated_at TEXT NOT NULL
   );
   CREATE TABLE IF NOT EXISTS visitor_saves (
@@ -134,6 +135,8 @@ sqlite.exec(`
   for (const [name, type] of add) {
     if (!have.has(name)) sqlite.exec(`ALTER TABLE events ADD COLUMN ${name} ${type}`);
   }
+  const havePrefs = new Set((sqlite.prepare("PRAGMA table_info(visitor_prefs)").all() as { name: string }[]).map(c => c.name));
+  if (!havePrefs.has("theme")) sqlite.exec("ALTER TABLE visitor_prefs ADD COLUMN theme TEXT");
 }
 
 export const db = drizzle(sqlite);
@@ -324,6 +327,7 @@ export class DatabaseStorage implements IStorage {
     if (data.distanceRadius !== undefined) patch.distanceRadius = data.distanceRadius;
     if (data.ageBands !== undefined) patch.ageBands = JSON.stringify(data.ageBands);
     if (data.onboardingDone !== undefined) patch.onboardingDone = data.onboardingDone;
+    if (data.theme !== undefined) patch.theme = data.theme;
     if (existing) {
       db.update(visitorPrefs).set(patch).where(eq(visitorPrefs.visitorId, visitorId)).run();
     } else {
@@ -425,14 +429,15 @@ export class DatabaseStorage implements IStorage {
 function toPublicPrefs(row?: typeof visitorPrefs.$inferSelect): PublicPrefs {
   if (!row) {
     return { locationCity: "Belfast", locationLat: 54.5973, locationLng: -5.9301, preferredCurrency: "GBP",
-      distanceRadius: 5, ageBands: [], onboardingDone: false };
+      distanceRadius: 5, ageBands: [], onboardingDone: false, theme: null };
   }
   let bands: string[] = [];
   try { bands = JSON.parse(row.ageBands); } catch {}
+  const theme = row.theme === "dark" || row.theme === "light" ? row.theme : null;
   return {
     locationCity: row.locationCity, locationLat: row.locationLat, locationLng: row.locationLng,
     preferredCurrency: row.preferredCurrency, distanceRadius: row.distanceRadius,
-    ageBands: bands, onboardingDone: row.onboardingDone,
+    ageBands: bands, onboardingDone: row.onboardingDone, theme,
   };
 }
 

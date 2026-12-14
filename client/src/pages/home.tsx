@@ -8,7 +8,7 @@ import { FilterBar } from "@/components/filter-bar";
 import { RadiusPicker } from "@/components/radius-picker";
 import { DetailSheet } from "@/components/detail-sheet";
 import { Skeleton } from "@/components/ui/skeleton";
-import { Sparkles, ArrowUpDown, Baby, Maximize2, ChevronRight, Calendar, Search } from "lucide-react";
+import { Sparkles, ArrowUpDown, Maximize2, ChevronRight, Calendar, Search } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { formatGroupDate, DISTANCE_OPTIONS } from "@/lib/constants";
 import type { EventView, Place, UserProfile, Sponsor } from "@shared/schema";
@@ -16,13 +16,15 @@ import type { EventView, Place, UserProfile, Sponsor } from "@shared/schema";
 type QuickFilter = "today" | "thisweek" | "weekend" | "free" | "indoor" | null;
 type AgeBandFilter = "baby" | "toddler" | "preschooler";
 
+const sameBands = (a: string[], b: string[]) => a.length === b.length && a.every(x => b.includes(x));
+
 export default function HomePage() {
   const { data: loadedProfile, isError: profileFailed } = useQuery<UserProfile>({ queryKey: ["/api/profile"] });
   // If preferences can't load, still show events using sensible defaults rather than a blank screen.
   const profile: UserProfile | undefined = loadedProfile ?? (profileFailed
     ? { locationCity: "Belfast", locationLat: 54.5973, locationLng: -5.9301, preferredCurrency: "GBP", distanceRadius: 10, ageBands: [], onboardingDone: true } as UserProfile
     : undefined);
-  const [selectedAgeBands, setSelectedAgeBands] = useState<string[]>([]);
+  const [overrideBands, setOverrideBands] = useState<string[] | null>(null);
   const [selectedCategory, setSelectedCategory] = useState<string | null>(null);
   const [selectedDay, setSelectedDay] = useState<string | null>(null);
   const [freeOnly, setFreeOnly] = useState(false);
@@ -31,18 +33,15 @@ export default function HomePage() {
   const [selectedEvent, setSelectedEvent] = useState<EventView | null>(null);
   const [selectedPlace, setSelectedPlace] = useState<(Place & { distance?: number }) | null>(null);
   const [quickFilter, setQuickFilter] = useState<QuickFilter>(null);
-  const [quickAgeBand, setQuickAgeBand] = useState<AgeBandFilter | null>(null);
   const [showAllFeatured, setShowAllFeatured] = useState(false);
 
   // Apply quick filter to main query params
   const effectiveDay = quickFilter === "today" ? "today" : quickFilter === "thisweek" ? "thisweek" : quickFilter === "weekend" ? "weekend" : selectedDay;
   const effectiveFree = quickFilter === "free" ? true : freeOnly;
-  // Merge quick age band with manual age band selection
-  // Saved preference (Settings) applies unless the visitor picks something explicit here.
+  // Saved preference (Settings / onboarding) applies by default and is shown highlighted;
+  // tapping age chips overrides it for this view, including turning off saved bands to view all ages.
   const prefBands = profile?.ageBands ?? [];
-  const effectiveAgeBands = quickAgeBand
-    ? selectedAgeBands.includes(quickAgeBand) ? selectedAgeBands : [quickAgeBand, ...selectedAgeBands]
-    : selectedAgeBands.length > 0 ? selectedAgeBands : prefBands;
+  const effectiveAgeBands = overrideBands ?? prefBands;
 
   const queryParams = new URLSearchParams();
   if (profile) {
@@ -68,9 +67,11 @@ export default function HomePage() {
   });
 
   const toggleAgeBand = (id: string) => {
-    setSelectedAgeBands(prev =>
-      prev.includes(id) ? prev.filter(b => b !== id) : [...prev, id]
-    );
+    setOverrideBands(prev => {
+      const base = prev ?? prefBands;
+      const next = base.includes(id) ? base.filter(b => b !== id) : [...base, id];
+      return sameBands(next, prefBands) ? null : next;
+    });
   };
 
   const handleQuickFilter = (filter: QuickFilter) => {
@@ -84,11 +85,7 @@ export default function HomePage() {
     }
   };
 
-  const handleQuickAgeBand = (band: AgeBandFilter) => {
-    setQuickAgeBand(prev => prev === band ? null : band);
-  };
-
-  const hasActiveFilters = search || selectedCategory || selectedAgeBands.length > 0 || selectedDay || quickFilter || quickAgeBand;
+  const hasActiveFilters = search || selectedCategory || overrideBands !== null || selectedDay || quickFilter;
   const showFeatured = featured && (featured.events.length > 0 || featured.places.length > 0) && !hasActiveFilters;
 
   // Limit featured to 3-5 items
@@ -162,23 +159,27 @@ export default function HomePage() {
       {/* Age band quick chips */}
       <ScrollRow className="-mt-1" data-testid="age-quick-filters">
         {([
-          { id: "baby" as const, label: "👶 Baby", desc: "0–12m" },
-          { id: "toddler" as const, label: "🧒 Toddler", desc: "1–3y" },
-          { id: "preschooler" as const, label: "🎒 Pre-schooler", desc: "3–5y" },
-        ]).map(chip => (
-          <button
-            key={chip.id}
-            onClick={() => handleQuickAgeBand(chip.id)}
-            className={`flex items-center gap-1.5 px-3.5 py-1.5 rounded-full text-[13px] font-semibold whitespace-nowrap border transition-colors min-h-[36px] ${
-              quickAgeBand === chip.id
-                ? "bg-primary text-primary-foreground border-primary"
-                : "bg-card text-muted-foreground border-border hover:border-primary/30"
-            }`}
-            data-testid={`age-filter-${chip.id}`}
-          >
-            {chip.label}
-          </button>
-        ))}
+          { id: "baby" as AgeBandFilter, label: "👶 Baby", desc: "0–12m" },
+          { id: "toddler" as AgeBandFilter, label: "🧒 Toddler", desc: "1–3y" },
+          { id: "preschooler" as AgeBandFilter, label: "🎒 Pre-schooler", desc: "3–5y" },
+        ]).map(chip => {
+          const active = effectiveAgeBands.includes(chip.id);
+          return (
+            <button
+              key={chip.id}
+              onClick={() => toggleAgeBand(chip.id)}
+              aria-pressed={active}
+              className={`flex items-center gap-1.5 px-3.5 py-1.5 rounded-full text-[13px] font-semibold whitespace-nowrap border transition-colors min-h-[36px] ${
+                active
+                  ? "bg-primary text-primary-foreground border-primary"
+                  : "bg-card text-muted-foreground border-border hover:border-primary/30"
+              }`}
+              data-testid={`age-filter-${chip.id}`}
+            >
+              {chip.label}
+            </button>
+          );
+        })}
       </ScrollRow>
 
       {/* Featured section — curated 3-5 items */}
@@ -212,7 +213,7 @@ export default function HomePage() {
 
       {/* Full filters (collapsed behind search) */}
       <FilterBar
-        selectedAgeBands={selectedAgeBands}
+        selectedAgeBands={effectiveAgeBands}
         onToggleAgeBand={toggleAgeBand}
         selectedCategory={selectedCategory}
         onSelectCategory={setSelectedCategory}
@@ -239,9 +240,9 @@ export default function HomePage() {
            effectiveDay === "weekend" ? "This Weekend" :
            quickFilter === "indoor" ? "Indoor Events" :
            quickFilter === "free" ? "Free Events" :
-           quickAgeBand === "baby" ? "Baby Events" :
-           quickAgeBand === "toddler" ? "Toddler Events" :
-           quickAgeBand === "preschooler" ? "Pre-schooler Events" :
+           effectiveAgeBands.length === 1 && effectiveAgeBands[0] === "baby" ? "Baby Events" :
+           effectiveAgeBands.length === 1 && effectiveAgeBands[0] === "toddler" ? "Toddler Events" :
+           effectiveAgeBands.length === 1 && effectiveAgeBands[0] === "preschooler" ? "Pre-schooler Events" :
            "Upcoming"}
           {events ? ` (${displayEvents.length})` : ""}
         </h2>
@@ -299,11 +300,11 @@ export default function HomePage() {
               </p>
               <p className="text-xs text-muted-foreground leading-relaxed">
                 {quickFilter === "today"
-                  ? "Nothing on today matching your filters — try This Week to see what's coming up."
+                  ? "Nothing on today matching your filters — try This Week or widening your search radius."
                   : quickFilter === "thisweek"
                   ? "Nothing this week nearby — try widening your search radius or removing an age filter."
-                  : quickAgeBand
-                  ? `No ${quickAgeBand} events with these filters — try removing the age filter or choosing This Week.`
+                  : effectiveAgeBands.length === 1
+                  ? `No ${effectiveAgeBands[0]} events with these filters — try removing the age filter or widening your radius.`
                   : (profile?.distanceRadius || 5) < 25
                   ? "Try widening your search radius to find more events nearby."
                   : "Try removing a filter or choosing a different week."}
@@ -316,12 +317,12 @@ export default function HomePage() {
                     See This Week instead
                   </Button>
                 )}
-                {quickAgeBand && (
-                  <Button variant="secondary" size="sm" className="mx-auto" onClick={() => setQuickAgeBand(null)} data-testid="clear-age-filter">
+                {effectiveAgeBands.length > 0 && (
+                  <Button variant="secondary" size="sm" className="mx-auto" onClick={() => setOverrideBands(prefBands.length === 0 ? null : [])} data-testid="clear-age-filter">
                     Clear age filter
                   </Button>
                 )}
-                {(profile?.distanceRadius || 5) < 50 && !quickFilter && (
+                {(profile?.distanceRadius || 5) < 50 && (
                   <Button
                     variant="secondary"
                     size="sm"

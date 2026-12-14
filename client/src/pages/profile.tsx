@@ -2,6 +2,7 @@ import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Card } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
+import { Skeleton } from "@/components/ui/skeleton";
 import { LocationPicker } from "@/components/location-picker";
 import { AGE_BANDS } from "@/components/onboarding";
 import { MapPin, Baby, Ruler, Coins } from "lucide-react";
@@ -10,10 +11,30 @@ import { DISTANCE_OPTIONS } from "@/lib/constants";
 import type { UserProfile } from "@shared/schema";
 
 export default function ProfilePage() {
-  const { data: profile } = useQuery<UserProfile>({ queryKey: ["/api/profile"] });
+  const { data: profile, isLoading, isError, refetch } = useQuery<UserProfile>({ queryKey: ["/api/profile"] });
   const [locOpen, setLocOpen] = useState(false);
 
-  if (!profile) return null;
+  if (isLoading) {
+    return (
+      <div className="flex flex-col gap-5 px-4 py-5">
+        <h1 className="font-extrabold text-lg">Settings</h1>
+        {[1, 2, 3].map(i => <Skeleton key={i} className="h-32 w-full rounded-xl" />)}
+      </div>
+    );
+  }
+
+  if (isError || !profile) {
+    return (
+      <div className="flex flex-col gap-5 px-4 py-5">
+        <h1 className="font-extrabold text-lg">Settings</h1>
+        <div className="flex flex-col items-center text-center py-12 gap-3" data-testid="error-state-profile">
+          <p className="text-sm font-bold text-foreground">Couldn't load settings</p>
+          <p className="text-xs text-muted-foreground max-w-[280px]">Check your connection and try again.</p>
+          <Button variant="secondary" size="sm" onClick={() => refetch()} data-testid="retry-profile">Try again</Button>
+        </div>
+      </div>
+    );
+  }
 
   const updateProfile = async (data: Partial<UserProfile>) => {
     await apiRequest("PUT", "/api/profile", data);
@@ -132,7 +153,7 @@ export default function ProfilePage() {
           </div>
           <div>
             <h3 className="font-bold text-sm">Currency</h3>
-            <p className="text-xs text-muted-foreground">Auto-set from location</p>
+            <p className="text-xs text-muted-foreground">Shows an approximate conversion when an event uses another currency</p>
           </div>
         </div>
         <div className="flex gap-2">

@@ -102,6 +102,7 @@ export const visitorPrefs = sqliteTable("visitor_prefs", {
   distanceRadius: integer("distance_radius").notNull().default(5),
   ageBands: text("age_bands").notNull().default("[]"),
   onboardingDone: integer("onboarding_done", { mode: "boolean" }).notNull().default(false),
+  theme: text("theme"),
   updatedAt: text("updated_at").notNull(),
 });
 
@@ -140,6 +141,7 @@ export interface PublicPrefs {
   locationCity: string; locationLat: number; locationLng: number;
   preferredCurrency: string; distanceRadius: number;
   ageBands: string[]; onboardingDone: boolean;
+  theme?: "light" | "dark" | null;
 }
 export type UserProfile = PublicPrefs;
 export type UserProfileRow = typeof userProfiles.$inferSelect;
