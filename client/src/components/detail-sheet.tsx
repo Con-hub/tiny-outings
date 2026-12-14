@@ -63,20 +63,42 @@ export function DetailSheet({ open, onClose, event, place }: DetailSheetProps) {
           : `${event!.title} — ${event!.venueName}, ${event!.city}. Dates not listed: check with the organiser.`)
       : `${place!.name} — ${place!.address}`;
 
-    if (navigator.share) {
+    const url = typeof window !== "undefined" ? `${window.location.origin}${window.location.pathname}` : "";
+    const full = url ? `${text}\n${url}` : text;
+
+    // 1. Native share sheet where the browser allows it (not in sandboxed frames).
+    if (typeof navigator !== "undefined" && typeof navigator.share === "function") {
       try {
-        await navigator.share({ title, text });
-      } catch {
-        // User cancelled
-      }
-    } else {
-      try {
-        await navigator.clipboard.writeText(text);
-        toast({ title: "Copied to clipboard", description: text });
-      } catch {
-        toast({ title: "Share", description: text });
+        await navigator.share({ title, text, url: url || undefined });
+        return;
+      } catch (err: any) {
+        if (err?.name === "AbortError") return; // user closed the share sheet
+        // otherwise fall through to copying
       }
     }
+    // 2. Copy to clipboard, with a legacy fallback.
+    let copied = false;
+    try {
+      await navigator.clipboard.writeText(full);
+      copied = true;
+    } catch {
+      try {
+        const ta = document.createElement("textarea");
+        ta.value = full;
+        ta.setAttribute("readonly", "");
+        ta.style.position = "fixed";
+        ta.style.opacity = "0";
+        document.body.appendChild(ta);
+        ta.select();
+        copied = document.execCommand("copy");
+        document.body.removeChild(ta);
+      } catch { /* ignore */ }
+    }
+    // 3. Always give feedback; if copying was blocked, show the text so it can be copied by hand.
+    toast({
+      title: copied ? "Copied to clipboard" : "Copy this to share",
+      description: full,
+    });
   };
 
   const handleCalendar = () => {
