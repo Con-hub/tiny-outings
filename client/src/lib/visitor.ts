@@ -5,11 +5,11 @@
 let memory: string | null = null;
 
 export function visitorHeaders(): Record<string, string> {
-  return memory ? { "X-Visitor-Id": memory } : {};
+  return memory ? { "X-Tiny-Visitor": memory } : {};
 }
 
 export function rememberVisitor(res: Response) {
   if (memory) return; // first id wins
-  const id = res.headers.get("X-Visitor-Id");
+  const id = res.headers.get("X-Tiny-Visitor");
   if (id && /^[A-Za-z0-9_-]{16,64}$/.test(id)) memory = id;
 }
