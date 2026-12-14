@@ -20,7 +20,7 @@ const ev = (q = "") => get(`/api/events?now=${NOW}&radius=50&lat=54.5973&lng=-5.
 before(async () => {
   dbPath = join(mkdtempSync(join(tmpdir(), "to-")), "t.db");
   buildLegacyDb(dbPath);
-  proc = spawn("npx", ["tsx", "server/index.ts"], { env: { ...process.env, PORT: String(PORT), DB_PATH: dbPath, TINY_TEST_NOW: "1", NODE_ENV: "development" }, stdio: "ignore" });
+  proc = spawn("npx", ["tsx", "server/index.ts"], { env: { ...process.env, PORT: String(PORT), DB_PATH: dbPath, TINY_TEST_NOW: "1", TINY_SKIP_LIVE_RESTORE: "1", NODE_ENV: "development" }, stdio: "ignore" });
   for (let i = 0; i < 80; i++) { try { await fetch(base + "/api/cities"); return; } catch { await new Promise(r => setTimeout(r, 250)); } }
   throw new Error("server did not start");
 });

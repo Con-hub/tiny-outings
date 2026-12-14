@@ -1,9 +1,24 @@
 import { db } from "./storage";
+import { sql } from "drizzle-orm";
+import { liveExtraEvents } from "./live-extras";
 import { events, places, sponsors } from "@shared/schema";
 import { newEvents, newPlaces } from "./seed-new-locations";
 import { realEvents, realPlaces } from "./seed-real-groups";
 
 export function seedDatabase() {
+  seedCore();
+  restoreLiveExtras();
+}
+
+// Idempotent: inserts production-only events by id if missing. Never updates or deletes existing rows.
+function restoreLiveExtras() {
+  if (process.env.TINY_SKIP_LIVE_RESTORE === "1") return;
+  for (const e of liveExtraEvents) {
+    db.run(sql`INSERT OR IGNORE INTO events (id, title, description, category, date, start_time, end_time, venue_name, address, city, country, latitude, longitude, cost, currency, is_free, age_bands, recurring, recurrence_pattern, child_features, external_url, is_featured) VALUES (${e.id}, ${e.title}, ${e.description}, ${e.category}, ${e.date}, ${e.startTime}, ${e.endTime}, ${e.venueName}, ${e.address}, ${e.city}, ${e.country}, ${e.latitude}, ${e.longitude}, ${e.cost}, ${e.currency}, ${e.isFree ? 1 : 0}, ${e.ageBands}, ${e.recurring ? 1 : 0}, ${e.recurrencePattern}, ${e.childFeatures}, ${e.externalUrl}, ${e.isFeatured ? 1 : 0})`);
+  }
+}
+
+function seedCore() {
   // Check if already seeded
   const existingEvents = db.select().from(events).all();
   if (existingEvents.length > 0) return;
